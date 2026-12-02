@@ -1,0 +1,58 @@
+---
+title: Module Splitting
+subtitle: Split weights at compile time
+summary: Most of a large model’s size is constant weights. Move the constant globals out of the code module into constants-only modules, compile and link them separately, and both the compiler and the device can cope.
+status: ready
+order: 2
+updated: 2026-12-02
+---
+
+## What problem does it solve
+
+Keeping weights inline in the IR costs three things:
+
+- **Compile-time peak memory**: every constant-folding round may duplicate a large attribute;
+- **Compile throughput**: `opt` / `llc` keep moving huge inline constants around;
+- **Deployment**: device memory cannot hold the whole model, so parts must load on demand.
+
+Module splitting only fixes the structural part: constants and code become separate compilation units, which is what makes the other two tractable.
+
+## The upstream foundation
+
+- The `ElementsAttr` interface lets a dialect define its own element storage instead of `DenseElementsAttr`.
+- `DenseResourceElementsAttr` + `DialectResourceBlobManager` + `AsmResourceBlob`: the attribute holds a handle, while the bytes live in a blob with a deleter.
+- The bytecode resource section encodes IR and data separately, which enables lazy loading.
+
+## Splitting pipeline
+
+```text
+weights
+  → DenseResourceElementsAttr (dialect_resources)
+  → linalg-to-llvm → llvm.mlir.global constant
+  → split: main module keeps extern, N constant modules keep the definitions
+  → separate .o → separate .so → main .so links the constant .so files
+```
+
+The implementation in Qualcomm’s `hexagon-mlir` is `--lower-constants-separately`:
+
+- one module in, N constants-only modules out, split at 500 MB;
+- in the main module every constant `llvm.mlir.global` becomes an `extern` (`isConstant=false`);
+- constant modules keep `constant` with `External` linkage and are compiled on their own.
+
+## Cost and pitfalls
+
+- Constant modules must use `NoOptimization`; O2/O3 deletes a global that only holds constants.
+- The main module’s extern must not be `isConstant=true`, or it becomes a duplicate definition.
+- Link order is fixed: build the constant `.so` files first, then link the main `.so` against them with `-L/-l`.
+- Symbols must be globally unique across constant `.so` files, or linking collides.
+- Do not size these modules with `int`: anything above 2 GB overflows.
+
+## Run it yourself
+
+```bash
+git clone https://github.com/qualcomm/hexagon-mlir
+# set up the Hexagon SDK as described in ci/setup_tools.sh
+linalg-hexagon-opt --linalg-to-llvm --lower-constants-separately model.mlir
+```
+
+This only confirms that the main module switched to `extern`: the produced constant modules are returned through the C++ API `getProducedModules()`, and `linalg-hexagon-opt` does not print them.

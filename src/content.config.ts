@@ -63,4 +63,28 @@ const pgo = defineCollection({
   schema: pgoSchema,
 });
 
-export const collections = { passes, pgo };
+/**
+ * MLIR 版块与 LLVM pass 分开：它讲的是另一套基础设施，
+ *   src/content/mlir/zh/overview.mdx → /mlir/overview/
+ *   src/content/mlir/en/overview.mdx → /en/mlir/overview/
+ */
+const mlirSchema = z.object({
+  /** 页面标识，如 MLIR、Module Splitting */
+  title: z.string(),
+  /** 当前语言的短名，如「多级 IR 与方言」 */
+  subtitle: z.string(),
+  /** 列表与 meta description 用的一句话 */
+  summary: z.string(),
+  status: z.enum(['ready', 'draft']).default('ready'),
+  order: z.number().default(100),
+  /** llvm-project 内的源码路径；下游实现留空，在正文里给链接 */
+  source: z.string().optional(),
+  updated: z.coerce.date().optional(),
+});
+
+const mlir = defineCollection({
+  loader: glob({ base: './src/content/mlir', pattern: '**/*.{md,mdx}' }),
+  schema: mlirSchema,
+});
+
+export const collections = { passes, pgo, mlir };

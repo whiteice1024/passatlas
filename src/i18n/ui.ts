@@ -17,6 +17,7 @@ const zh = {
   'nav.passes': '图鉴',
   'nav.lab': '实验室',
   'nav.about': '关于',
+  'nav.mlir': 'MLIR',
   'nav.github': 'GitHub',
 
   'footer.nav': '页脚导航',
@@ -187,6 +188,23 @@ const zh = {
   'pgo.kind.counter': '计数器',
   'pgo.kind.value': '值采样',
 
+  'mlir.metaTitle': 'MLIR 版块',
+  'mlir.metaDescription':
+    'MLIR 的多级 IR、方言与 pass 管线，以及编译期常量分离（Module Splitting）。',
+  'mlir.eyebrow': 'MLIR',
+  'mlir.heading': '多级 IR 与常量分离',
+  'mlir.lead':
+    'MLIR 把「在哪一层做优化」变成可选：同一套基础设施上，从 linalg 逐层下降到 LLVM dialect。这里记录它的结构，以及大模型时代绕不开的一个问题——权重怎么从代码里拆出去。',
+  'mlir.count': '共 {count} 篇',
+  'mlir.detail.crumbs': '面包屑',
+  'mlir.detail.eyebrow': 'MLIR · {index}',
+  'mlir.detail.sourcePrefix': '相关源码：',
+  'mlir.detail.otherPages': '其它 MLIR 页面',
+  'mlir.detail.pager': '上一篇 / 下一篇',
+  'mlir.detail.prev': '← 上一篇',
+  'mlir.detail.next': '下一篇 →',
+  'mlir.detail.edit': '发现错误？在 GitHub 上编辑这一页 ↗',
+
   'card.difficultyTitle': '难度：{level}',
   'card.read': '阅读 →',
   'row.difficultyTitle': '难度：{level}',
@@ -329,6 +347,7 @@ const en: Messages = {
   'nav.passes': 'Passes',
   'nav.lab': 'Lab',
   'nav.about': 'About',
+  'nav.mlir': 'MLIR',
   'nav.github': 'GitHub',
 
   'footer.nav': 'Footer navigation',
@@ -508,6 +527,23 @@ const en: Messages = {
   'pgo.detail.experimental': 'Experimental',
   'pgo.kind.counter': 'Counter',
   'pgo.kind.value': 'Value profile',
+
+  'mlir.metaTitle': 'MLIR',
+  'mlir.metaDescription':
+    'MLIR multi-level IR, dialects and pass pipelines, plus compile-time constant splitting (module splitting).',
+  'mlir.eyebrow': 'MLIR',
+  'mlir.heading': 'Multi-level IR, split weights',
+  'mlir.lead':
+    'MLIR turns “which level should optimise this?” into a choice: one infrastructure, lowered step by step from linalg down to the LLVM dialect. This section covers that structure, plus a problem large models cannot avoid — getting the weights out of the code.',
+  'mlir.count': '{count} pages',
+  'mlir.detail.crumbs': 'Breadcrumbs',
+  'mlir.detail.eyebrow': 'MLIR · {index}',
+  'mlir.detail.sourcePrefix': 'In the LLVM source:',
+  'mlir.detail.otherPages': 'Other MLIR pages',
+  'mlir.detail.pager': 'Previous / next page',
+  'mlir.detail.prev': '← Previous',
+  'mlir.detail.next': 'Next →',
+  'mlir.detail.edit': 'Found a mistake? Edit this page on GitHub ↗',
 
   'card.difficultyTitle': 'Difficulty: {level}',
   'card.read': 'Read →',

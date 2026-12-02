@@ -1,0 +1,58 @@
+---
+title: Module Splitting
+subtitle: 编译期分离权重
+summary: 大模型绝大部分体积是常量权重。把常量 global 从代码模块剥离到独立的 constants-only 模块，分别编译、分别链接，编译器才吃得下，设备也才能分段加载。
+status: ready
+order: 2
+updated: 2026-12-02
+---
+
+## 它解决什么问题
+
+权重内联在 IR 里要付三笔账：
+
+- **编译期内存峰值**：常量折叠每做一次就可能复制一份大属性；
+- **编译吞吐**：`opt` / `llc` 要反复搬运巨大的 inline 常量；
+- **部署**：设备内存放不下整个模型，需要按需加载。
+
+Module Splitting 只解决结构问题：让常量和代码成为不同的编译单元，上面三笔账才有得谈。
+
+## 上游的地基
+
+- `ElementsAttr` interface：允许方言自定义元素存储，不必用 `DenseElementsAttr`。
+- `DenseResourceElementsAttr` + `DialectResourceBlobManager` + `AsmResourceBlob`：属性只存句柄，真实数据由带 deleter 的 blob 管理。
+- Bytecode 的 resource section：IR 与数据分节编码，支持懒加载。
+
+## 拆分流程
+
+```text
+weights
+  → DenseResourceElementsAttr（dialect_resources）
+  → linalg-to-llvm → llvm.mlir.global constant
+  → 拆分：主模块留 extern，N 个常量模块保留定义
+  → 各自 .o → 各自 .so → 主 .so 链接常量 .so
+```
+
+Qualcomm 在 `hexagon-mlir` 里的实现是 `--lower-constants-separately`：
+
+- 1 个 module 进，N 个 constants-only module 出，按 500 MB 切分；
+- 主模块里把常量 `llvm.mlir.global` 换成 `extern`（`isConstant=false`）；
+- 常量模块保留 `constant` 和 `External` linkage，单独编译。
+
+## 代价与坑
+
+- 常量模块必须 `NoOptimization`，否则 O2/O3 会把纯常量 global 当死代码删掉。
+- 主模块的 extern 不能标 `isConstant=true`，否则变成重复定义。
+- 链接顺序固定：常量 `.so` 先产出，主 `.so` 再用 `-L/-l` 依赖它们。
+- 多个常量 `.so` 之间的符号必须全局唯一，否则链接冲突。
+- 尺寸计算别用 `int`：超过 2 GB 会溢出。
+
+## 自己跑一遍
+
+```bash
+git clone https://github.com/qualcomm/hexagon-mlir
+# 先按 ci/setup_tools.sh 配好 Hexagon SDK
+linalg-hexagon-opt --linalg-to-llvm --lower-constants-separately model.mlir
+```
+
+这条命令只能确认主模块变成了 `extern`：拆出来的常量模块通过 C++ API 的 `getProducedModules()` 返回，`linalg-hexagon-opt` 不会打印它们。

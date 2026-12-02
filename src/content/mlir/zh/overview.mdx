@@ -1,0 +1,43 @@
+---
+title: MLIR
+subtitle: 多级 IR 与方言
+summary: MLIR 把不同抽象层级放进同一套基础设施：linalg 描述张量计算，memref 描述内存，LLVM dialect 负责落到 LLVM IR。
+status: ready
+order: 1
+updated: 2026-12-02
+---
+
+## 它解决什么问题
+
+传统编译器通常只有一棵 IR：抬得太高，做不了寄存器分配；压得太低，又看不出矩阵乘法的结构。MLIR 让多个抽象层级同时存在，每一层只做适合自己的优化，再通过 lowering 交给下一层。
+
+## 方言是可扩展的 IR
+
+- 一个 dialect 定义自己的 ops、types 和 attributes，`builtin` 方言始终加载。
+- 每个 op 可以带 verifier、traits 和 interface，通用 pass 依赖 interface 而不是具体 op。
+- 属性可以是 `DenseElementsAttr`（内联数据），也可以是 `DenseResourceElementsAttr`（只存句柄，数据放在 `DialectResourceBlobManager` 里）。
+
+## 一层层下降
+
+```text
+linalg / tensor
+  → bufferization
+  → memref / scf / vector
+  → LLVM dialect
+  → LLVM IR
+```
+
+跨方言转换通常由 `ConversionTarget`、`TypeConverter` 和 `RewritePattern` 组合完成，`--convert-*` 系列 pass 就是这些规则的打包。
+
+## Pass 管线怎么组织
+
+PassManager 可以嵌套在任意 op 上（module → func → …），所以「模块级分析 + 函数级改写」能放进同一次运行。`mlir-opt` 负责跑 pass，`mlir-translate` 负责把 LLVM dialect 变成 LLVM IR。
+
+## 自己跑一遍
+
+```bash
+mlir-opt input.mlir --canonicalize --cse
+mlir-translate --mlir-to-llvmir input.mlir -o out.ll
+```
+
+两条命令只需要一个构建好的 MLIR，不需要自己写 C++。

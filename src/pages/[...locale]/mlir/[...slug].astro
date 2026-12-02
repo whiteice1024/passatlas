@@ -1,0 +1,48 @@
+---
+import { getCollection, render } from 'astro:content';
+import MlirLayout from '../../../layouts/MlirLayout.astro';
+import { defaultLocale, locales, type Locale } from '../../../i18n/config';
+import { mlirForLocale, mlirLocale, mlirSlug, type MlirEntry } from '../../../lib/mlir';
+
+export async function getStaticPaths() {
+  const all = await getCollection('mlir', ({ data }) => data.status === 'ready');
+
+  return locales.flatMap((locale) => {
+    const entries = mlirForLocale(all, locale);
+    return entries.map((entry, index) => ({
+      params: {
+        locale: locale === defaultLocale ? undefined : locale,
+        slug: mlirSlug(entry),
+      },
+      props: {
+        locale,
+        entry,
+        index: index + 1,
+        prev: entries[index - 1],
+        next: entries[index + 1],
+        pages: entries,
+      },
+    }));
+  });
+}
+
+const { entry, index, prev, next, pages, locale } = Astro.props as {
+  entry: MlirEntry;
+  index: number;
+  prev?: MlirEntry;
+  next?: MlirEntry;
+  pages: MlirEntry[];
+  locale: Locale;
+};
+
+// 内容目录里的语言前缀和 URL 必须一致；不一致说明文件放错了目录
+if (mlirLocale(entry) !== locale) {
+  throw new Error(`MLIR page ${entry.id} is in the wrong locale folder for ${locale}`);
+}
+
+const { Content } = await render(entry);
+---
+
+<MlirLayout entry={entry} locale={locale} index={index} prev={prev} next={next} pages={pages}>
+  <Content />
+</MlirLayout>

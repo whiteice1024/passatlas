@@ -1,0 +1,43 @@
+---
+title: MLIR
+subtitle: Multi-level IR and dialects
+summary: "MLIR puts several abstraction levels on one infrastructure: linalg describes tensor computation, memref describes memory, and the LLVM dialect lowers the result to LLVM IR."
+status: ready
+order: 1
+updated: 2026-12-02
+---
+
+## What problem does it solve
+
+A classic compiler usually has a single IR: raise it too far and register allocation becomes impossible; lower it too fast and matrix structure disappears. MLIR keeps several abstraction levels alive at once, lets each level do the optimisation it is good at, and lowers step by step.
+
+## Dialects are extensible IR
+
+- A dialect defines its own ops, types and attributes; `builtin` is always loaded.
+- Every op may carry verifiers, traits and interfaces, so generic passes depend on interfaces rather than concrete ops.
+- Attributes can be `DenseElementsAttr` (inline data) or `DenseResourceElementsAttr` (a handle whose bytes live in the `DialectResourceBlobManager`).
+
+## Lowering, one level at a time
+
+```text
+linalg / tensor
+  → bufferization
+  → memref / scf / vector
+  → LLVM dialect
+  → LLVM IR
+```
+
+Cross-dialect conversion is usually assembled from `ConversionTarget`, `TypeConverter` and `RewritePattern`; the `--convert-*` passes are bundles of exactly those rules.
+
+## How the pass pipeline is organised
+
+A PassManager can nest on any op (module → func → …), so module-level analysis and function-level rewriting can share one run. `mlir-opt` runs passes, and `mlir-translate` turns the LLVM dialect into LLVM IR.
+
+## Run it yourself
+
+```bash
+mlir-opt input.mlir --canonicalize --cse
+mlir-translate --mlir-to-llvmir input.mlir -o out.ll
+```
+
+Both commands only need a built MLIR; no C++ is required.
