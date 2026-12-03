@@ -352,12 +352,18 @@ Rules:
 
 ## 9. Deployment
 
-- `.github/workflows/deploy.yml` builds on push to `main` and publishes `dist/` with
-  `actions/deploy-pages`.
-- `BASE_PATH` and `SITE_URL` are computed in the workflow from the repository name, so any repo
+- `.github/workflows/deploy.yml` builds `dist/` and force-pushes it to a standalone `gh-pages`
+  branch; GitHub Pages serves that branch (**Settings → Pages → Source: Deploy from a branch →
+  gh-pages**). It runs on `workflow_dispatch` and on pushes to `feat/iree-section`, the branch the
+  site is currently published from.
+- `SITE_URL` and `BASE_PATH` are computed in the workflow from the repository name, so any repo
   name works without editing config. `PUBLIC_REPO_URL` is injected for the GitHub links.
-- Repository setting required once: **Settings → Pages → Build and deployment → Source:
-  GitHub Actions**. Without it the deploy job fails by design.
+- **This fork does not run Actions on push** (all historical runs are manual dispatches), so a
+  push alone does not update the site. Publish with `bash scripts/publish.sh`: it pushes the
+  current branch, dispatches the workflow, waits for the job and prints the live URL. Add
+  `--no-wait` to return after dispatching. The script needs an authenticated `gh`.
+- `main` is not the publishing branch; merge into `feat/iree-section` (or push there) before
+  publishing.
 - Do not add `astro.config` values that hardcode one owner or one repo name.
 
 ## 10. Git
