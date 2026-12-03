@@ -1,0 +1,184 @@
+---
+title: Storage Allocation
+subtitle: DSA 的近似比链条
+summary: 给定容量，问是否存在合法的 offset 分配——这个问题即使 buffer 大小只取 1 和 2 也是强 NP-hard。但单位大小的在线版本最优值恰好等于密度，Chrobak–Ślusarek 用克隆归约把两者对齐，得到第一个常数比近似，之后从 40 一路改进到 2+ε。
+status: ready
+order: 2
+sources:
+  - label: Levental 2022 · Memory Planning for Deep Neural Networks（§2.3 综述了 DSA 的近似比链条）
+    href: https://arxiv.org/abs/2203.00448
+  - label: Sekiyama et al. 2018 · Profile-guided memory optimization for DNNs（2D 装箱与 MIP 建模）
+    href: https://arxiv.org/abs/1804.10001
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## 两个问题：在线与离线
+
+「把生命周期变成地址」这件事，理论文献里分成两个版本，它们的最优值结构完全不同：
+
+```text
+DPU（在线）  块按时间顺序到达，每块有区间 [f_i, l_i)，高度统一为 1
+             读到下一块之前必须给出地址；地址相同要求时间不重叠
+             Chrobak & Ślusarek 1988 §2
+
+DSA（离线）  事先知道全部请求 (r_i, d_i, s_i)，可以随意排序后再放置
+             地址区间相交 ⇒ 时间区间必须不相交
+             目标：最小化峰值 M
+             Chrobak & Ślusarek 1988 §4
+```
+
+DPU 是 DSA 忽略大小、且强制按时间顺序放置的特例。反过来说，DSA 就是 DPU 加上「每块高度不一样、且必须连续」两个条件。
+
+## 有多难：NP 完全性
+
+DSA 的判定版本是：给定容量 `M`，问是否存在满足所有约束的偏移分配。
+
+- **Garey & Johnson 1979**：即使所有 `s_i ∈ {1, 2}`，问题仍然是强 NP-hard。
+- **Ślusarek 1987**：即使所有 buffer 的生命周期长度 ≤ 3，问题仍然 NP-hard；块长全为 3 时，单位大小的 UDPU 也是 NP-complete。
+
+难度到底来自哪里？如果把「连续」这个条件去掉、允许一个 buffer 拆成几段存放，问题就退化成区间图上的加权团问题，多项式时间可解。**难点恰在 contiguity（地址必须连续）**——工程上所有对齐、padding、碎片问题也都是这一个条件的副产品。
+
+## 在线版本：最优值恰好是密度
+
+单位高度时，定义密度（任意时刻同时存活的块数）：
+
+```text
+D(V) = max_t |{ i : t ∈ [f_i, l_i) }|
+```
+
+Chrobak & Ślusarek 定理 1（p.489）：**在线版本的最优值 `OPT(V)` 就等于 `D(V)`**，而且按出生时间 `f_i` 排序后跑 first-fit，恰好用满 `D(V)` 个地址。
+
+这背后是区间图的完美性：把块当顶点、时间重叠当边，冲突图是区间图；地址就是颜色，合法分配就是正常着色，而区间图的色数等于最大团。于是「按时间排好序的贪心着色」在线就能做到最优——只要每块大小都相同。
+
+## 贪心的代价：3 与 4
+
+一旦大小不统一、或者看不到未来，结论立刻变差。
+
+**在线下界是 3。** 定理 2（p.493）：不存在任何在线策略能保证 `≤ (3 − ε)·D + δ`。证明是一个对抗游戏：把任一成功策略在 4 个相邻时间窗里各复制一份，再根据 4 个地址集合的合并情况补 1–2 个块，逼出 `3n − 2` 个地址，而密度只增加 1。直觉是：在线算法看不到未来，四份「回声」让所有可用地址的复用全部失效。
+
+**first-fit 的下界是 4，还能推到 4.4。** 定理 3（p.495）给出 `FF < (4 − ε)·D + δ` 不成立的证明，关键反例（引理 2，p.493）满足 `D = n`、`FF ≥ 4n − 9`。论文 §5 说更复杂的推广能把下界推到 `≥ 4.4`，但没有给证明。
+
+**等长特例里 first-fit 已经最优。** UDPU（所有块等长）中 `FF ≤ 2D − 1`，且常数 2 是紧的；同时任何「已用地址有空位就不开新地址」的算法性能比都不低于 2。所以在这个大类里，first-fit 不存在更坏的情况。
+
+## 克隆归约：把 DSA 变回在线问题
+
+这是 Chrobak & Ślusarek 最有名的一步（定理 6，p.497）。设 `h = FF(V)`，`a_i` 是块 `v_i` 在 first-fit 中的地址，那么：
+
+```text
+把 v_i 克隆 2^(a_i − 1) 份
+每份大小 2^(h − a_i)，生命周期与 v_i 完全相同
+```
+
+在这个放大后的实例 `T` 上，**BDS 的放置与原来的 first-fit 同构**，并且 `OPT(T) = D(T)`——也就是说，DSA 的比率问题被精确映射成了 DPU 的比率问题：
+
+```text
+FF(V) / D(V)  =  BDS(T) / D(T)
+```
+
+BDS（Buddy-Decreasing-Size）本身只有三步：按大小降序排序、每个块放到最低可用地址、尺寸只处理 2 的幂。
+
+要注意这个归约的边界：克隆后每块展开的总尺寸是 `2^(h−1)`，是指数膨胀的**比率同构**，不是多项式归约，所以不能拿来证明 NP-hard，也不能直接传递近似比。但由它可以得到两个有用的推论：
+
+- 对任意 `r < 4`，都存在实例使 `BDS / OPT > r`；
+- 在 UDSA（2 的幂尺寸）上，BDS 的渐近比**恰好是 4**——这是给这个 NP 完全特例的第一个多项式时间常数比近似。用 buddy system 推广到任意大小时，比率会翻倍。
+
+论文自己也说，这个常数大得无法实用；「存在常数比近似」的分类价值大于工程价值。
+
+## 近似比链条
+
+```text
+Just（约 1986）            O(ω log ω)          只给对数近似
+Kierstead 1988             FF ≤ 40ω            第一个常数比：40
+Gergov 1999 (SODA)         3 + ε               先构造不可行解，再用区间图着色修复
+Buchsbaum et al. 2003      2 + ε               目前最好（STOC'03）
+```
+
+`ω` 是最大加权团，也就是密度。MIP 与精确求解可以补上小实例的最优解，但规模一大就不可用——Sekiyama 用 CPLEX 只解出两个小配置，其余全部超时。
+
+## 三个等价写法
+
+同一个约束在不同文献里有三种写法，可以逐字互译：
+
+**顺序化 MIP。** 变量 `u`（峰值）、`x_i`（偏移）、`z_ij ∈ {0,1}`，对每个时间重叠的对：
+
+```text
+min u
+s.t.  x_i + w_i ≤ u
+      x_i + w_i ≤ x_j + z_ij · W
+      x_j + w_j ≤ x_i + (1 − z_ij) · W
+      x_i ≥ 0,  0 ≤ u ≤ W
+```
+
+`z_ij` 只在回答「时间重叠的这一对，谁在地址空间更靠下」，`W` 是一个足够大的上界。
+
+**区间图着色。** 顶点是 buffer，边是生命周期重叠；每个顶点需要 `s_i` 个连续颜色，相邻顶点的颜色段不能相交。等长时就是普通着色，`OPT = χ = ω`。
+
+**2D 装箱。** x 轴是时间、y 轴是 offset：每个张量是一个宽为生命周期、高为大小的矩形，x 方向重叠的矩形在 y 方向不能重叠。高度最小的解就是峰值最小的解——Sekiyama 的 best-fit 就是在这个图上做启发式。
+
+## 工程上真正用到的界
+
+工程实现从不追求那个 `2 + ε`，实际用的是下界与证书：
+
+```text
+P = max_t Σ_{i: t ∈ [b_i, ℓ_i)} c_i          峰值下界（密度）
+P ≤ H* ≤ H ≤ Σ_i align(c_i, a_max)           任何启发式解都夹在中间
+H = P  ⇒  H = H*                              命中下界即最优证书
+```
+
+注意 `P` 用的是**对齐后**的容量 `c_i`：64 B 对齐会让 `P` 本身变大，这是工程与理论最大的口径差——论文里的大小是字节数，工程里是 64 B 的倍数。
+
+所以真实规划器的设计目标不是「求最优」，而是「快速给出一个可行解，并尽可能证明它已经贴近下界」。排序键正是为此服务的：
+
+- **按 size 降序**（BDS / TFLite greedy-by-size）：大块先放，碎片少；
+- **按 birth 升序**（时间优先）：局部性好，等长时天然最优；
+- **两者都跑一遍取更小的**（<I18nLink href="/planning/arena/">Certified Arena</I18nLink> 的双顺序策略）。
+
+## 自己跑一遍
+
+下面这段不依赖任何库，构造 200 个随机 buffer，分别用「时间优先」和「大小优先」两种 first-fit 打包，并和峰值下界 `P` 比较：
+
+```python
+import random
+
+def align(x, a=64):
+    return (x + a - 1) // a * a
+
+def pack(items, order):
+    placed, high = [], 0
+    for i in order:
+        s, e, w = items[i]
+        conflicts = sorted((p for p in placed if p[2] < e and s < p[3]), key=lambda p: p[0])
+        x = 0
+        for o, ow, _, _ in conflicts:
+            x = align(x)
+            if x + w <= o:
+                break
+            x = max(x, o + ow)
+        x = align(x)
+        placed.append((x, w, s, e))
+        high = max(high, x + w)
+    return high
+
+random.seed(7)
+items, t = [], 0
+for _ in range(200):
+    t += random.randint(0, 2)
+    dur = random.randint(1, 8)
+    items.append((t, t + dur, random.choice([64, 128, 256, 512])))
+
+P = max(sum(w for s, e, w in items if s <= q < e) for q in range(0, t + 9))
+by_time = pack(items, sorted(range(len(items)), key=lambda i: items[i][0]))
+by_size = pack(items, sorted(range(len(items)), key=lambda i: (items[i][2], items[i][0])))
+print(f"P={P}  time-first H={by_time} ({by_time/P:.1%})  size-first H={by_size} ({by_size/P:.1%})")
+```
+
+在这组固定种子下，输出是：
+
+```text
+P=2944  time-first H=2944 (100.0%)  size-first H=3520 (119.6%)
+```
+
+时间优先恰好命中了峰值下界（手气好，不是定理）；大小优先多花了 19.6%。把 `random.seed` 换几个值，你会看到这个比例来回摆动——这正是 <I18nLink href="/planning/bench/">Benchmarks</I18nLink> 里那组「平均 10.3%、最差 32.5%」数字的来源。

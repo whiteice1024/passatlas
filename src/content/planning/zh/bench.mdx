@@ -1,0 +1,122 @@
+---
+title: Benchmarks
+subtitle: 装箱质量、真实负载与调度契约
+summary: 三组实验：7 个 DSA 实例上贪心 best-fit 平均多花 10.3% 峰值、最差 32.5%，精确解全部贴住下界但慢 750 倍；三组真实 MLIR 负载上 arena 规划全部命中下界（H = P）；15 条命令的 LATTICE 复现里，删除一条复用约束立刻产生所有权违例。
+status: ready
+order: 7
+sources:
+  - label: LATTICE · 统一调度、内存规划与流水线重构 (arXiv:2607.17422)
+    href: https://arxiv.org/abs/2607.17422
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## 三组实验，三种口径
+
+这个版块引用的数字来自本工作区的三组实验，它们回答的是不同层面的问题：
+
+| 实验 | 对象 | 回答的问题 | 规模 |
+| --- | --- | --- | --- |
+| DSA 基准 | 7 个合成实例 | 装箱质量差多少？精确解的代价是多少？ | n = 50–500 |
+| 真实负载 | 3 个 MLIR 负载 | 端到端能省多少？省在哪一层？ | 21–37 个节点 |
+| LATTICE 复现 | 15 条命令的合成 DAG | 规划与调度互相约束时会发生什么？ | 5 个 buffer |
+
+**先说口径，否则数字会骗人。** 三组实验都只统计**静态显式 payload**：不含后端 workspace、分配器元数据、对齐填充，也不执行 kernel，所以 arena 容量不等于设备上的真实峰值。另外 DSA 基准用开区间 `(ts, te)`、规划器用闭区间 `[birth, last]`，两套数字不能直接对齐。
+
+## 实验一：装箱质量
+
+7 个实例，固定种子 1–7；三个算法是 interval coloring（等尺寸时的最优着色）、CP-SAT 精确解（时间维固定区间 + `AddNoOverlap2D`，20 s 上限）、以及事件驱动的 best-fit 贪心。下界 `L` 是扫描线最大同时负载，碎片定义为实际峰值减下界。
+
+| 实例 | 下界 L | CP-SAT | best-fit | best-fit 差距 |
+| --- | ---: | ---: | ---: | ---: |
+| uniform_n50 | 160 | 160 | 160 | 0% |
+| uniform_n200 | 576 | 576 | 576 | 0% |
+| varied_n50 | 1488 | 1488 | 1648 | 10.75% |
+| varied_n200 | 3600 | 3600 | 4240 | 17.78% |
+| varied_n500 | 5392 | 5392 | 5856 | 8.61% |
+| transformer_L8 | 1280 | 1280 | 1312 | 2.50% |
+| transformer_L16 | 1280 | 1280 | 1696 | **32.50%** |
+
+实例规模从 50 到 500 个 buffer（`uniform_*` 为等尺寸，`varied_*` 为 5 种尺寸混合，`transformer_L*` 是 8 / 16 层 transformer 形状）；CP-SAT 的耗时只在有代表性的两个实例上记录：
+
+```text
+实例            CP-SAT 耗时     best-fit 耗时
+uniform_n200    153.51 ms       0.72 ms
+varied_n500    2798.36 ms       3.73 ms
+```
+
+三条结论：
+
+- **精确解在这批实例上全部贴住下界**（7/7，gap 0.00%）。这说明扫描线下界很紧，也说明生成器没有造出「下界不可达」的实例——这是观测，不是定理。
+- **贪心的代价是真实且不稳定的**：平均多花 **10.3%** 峰值，最差 32.50%（transformer_L16），最好 0%。真实规划器必须准备一个「命中下界」的证书兜底，否则无法判断自己离最优有多远。
+- **精确解的成本爆炸**：n = 500 时 CP-SAT 要 2798 ms，贪心只要 3.73 ms，约 **750×**；等尺寸 n = 200 时 interval coloring 只要 0.1 ms，CP-SAT 要 153.51 ms，约 **1550×**。生产路径应该是「启发式 + 认证」，而不是「求解器」。
+
+## 实验二：真实负载上的规划
+
+同一份 ExportedProgram 分叉成两条链：一条用 PyTorch FX 做纯静态分析（`node.meta['val']` 得 shape/dtype → 字节），一条走 `linalg-on-tensors` → `one-shot-bufferize` → Memory Plan v1 规划器。两侧跑同一个对齐 first-fit 引擎，所以差异来自**张量集合本身**：
+
+| 负载 | FX 临时数 / 累计 | MLIR 临时数 / 累计 | 最终 arena | 总降幅 |
+| --- | --- | --- | ---: | ---: |
+| sequential_chain | 14 / 606,208 B | 4 / 212,992 B | 98,304 B | **83.78%** |
+| parallel_fanout | 18 / 442,368 B | 12 / 327,680 B | 172,032 B | 61.11% |
+| mixed_pipeline | 24 / 376,832 B | 16 / 270,336 B | 81,920 B | 78.26% |
+
+把节省拆成两层（A → B 是 bufferize 就地折叠，B → C 是 arena 复用）：
+
+```text
+sequential_chain   −64.86% (A→B) + −53.85% (B→C) = −83.78%
+parallel_fanout    −25.93% (A→B) + −47.50% (B→C) = −61.11%
+mixed_pipeline     −28.26% (A→B) + −69.70% (B→C) = −78.26%
+```
+
+三个观察：
+
+- **bufferize 折叠的贡献被严重低估。** sequential_chain 的峰值下降全部发生在 A→B；只看规划器会漏掉近 2/3 的节省。
+- **有些负载根本没有压缩空间。** parallel_fanout 有 6 路输出同时存活，峰值 `P` 本身已高，bufferize 的峰值下降是 0；它的瓶颈是并行度，不是规划质量。
+- **mixed_pipeline 的 arena 复用率最高**（69.70%），因为它的生命周期形状最参差，留给复用的空间最多。
+
+三个负载、两侧六个组合，全部满足 **H = P**——都拿到了最优证书。认证规模与耗时：
+
+```text
+负载              certified_uses  windows  max_window_views  processed_facts  规划耗时
+sequential_chain        18           1            4                216         0.0068 s
+parallel_fanout         41           1           12               1008         0.0074 s
+mixed_pipeline          54           1           16               1760         0.1525 s
+```
+
+端到端（含 export 与 lowering）耗时 0.1179 / 0.0691 / 1.2928 s。另有一个与规划器零共享代码的 spec 模拟器逐 offset 复算，结果与实现一致；重写后计算 op 数量不变（`linalg.matmul` 4、`linalg.generic` 10、`arith.mulf` 8），`memref.alloc` 从 5 个降到 2 个（一块 arena + 逃逸输出），另外新增 4 个 `memref.view` 与 1 个 `memref.dealloc`。
+
+## 实验三：LATTICE 复现
+
+对 LATTICE 论文算法 1–3 做了可运行的 Python 翻译：15 条命令、5 个 buffer 的合成 DAG，片上容量按论文表 II 缩小为 L1 = 768、UB = 256、L0A–L0C = 128。
+
+```text
+MPAS   逻辑峰值 2048 → 1024（减半）
+DLR    7 个驻留（含历史），SPILL_OUT 2 次，额外 DDR 流量 4696
+       （每次 1174 = 150 + 2×512），物理驻留峰值 M_res = 640 ≤ 768
+       E_reuse 5 条，|Λ*| = 12（e15…e26，含 MTE3 / MTE2 各 1174 延迟）
+       规划级验证 PASS
+CPE    Freeze 3802 → 3208 ms（−15.6%），轨迹只有 freeze→seed
+       没有 swap 被接受，时序级验证 PASS
+诊断   忽略 E_reuse 后立刻产生 1 处所有权违例 → 验证器拒绝
+```
+
+这组数字回答的是本版块的核心问题：**为什么规划结果要成为契约。** MPAS 把逻辑峰值砍半，靠的是重排顺序；但重排之后，原来的地址复用约束（`E_reuse`）就成了必须保持的不变量——删掉它，「更快」的调度立刻不可执行。
+
+**必须注意规模**：这是 15 条命令的合成实例，数字只属于这个实例。论文的规模是 6 个达芬奇 trace：82,470 条命令、165,562 条边、25,920 次显式分配、550,492 条复用约束，忽略约束会产生 36,399 个违例。论文级结论是 24/24 项指标最优或并列最优，相对最强基线峰值内存 −18.3%、DDR 流量 −20.4%、换出 −14.1%、makespan −16.3%、CPE 再 −12.1%——这些只能引论文，不能写成复现的结果。
+
+## 怎么复现
+
+三组实验的脚本在本工作区（`dsa_benchmark.py`、`memory_planning_test/run_comparison.py`、`lattice_demo/demo.py`），没有随站点发布。环境是 Python 3.11.15 + torch 2.8.0 + 项目 vendor 的 torch-mlir（2026-11-01），规划窗口 `W = 128`。想自己验证 DSA 那一组，<I18nLink href="/planning/dsa/">Storage Allocation</I18nLink> 页尾有一段 20 行的独立实现，不依赖任何库；想验证认证机制，<I18nLink href="/planning/arena/">Certified Arena</I18nLink> 给出了完整的不动点方程。
+
+## 结论
+
+三组实验拼起来是一条完整的证据链：
+
+1. **最优可达**：真实负载上 `H = P`，规划器确实命中了理论下界；
+2. **启发式有代价**：纯 DSA 实例上贪心平均多花 10.3%，需要证书兜底；
+3. **精确解不适生产**：慢 750–1550 倍，只适合小实例对照；
+4. **规划不是全部**：bufferize 折叠常常比装箱更值钱；
+5. **协同能再赚**：把规划变成调度契约后，LATTICE 还能再把 makespan 压 12.1%。

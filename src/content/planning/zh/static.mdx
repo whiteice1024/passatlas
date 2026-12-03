@@ -1,0 +1,134 @@
+---
+title: Static Planners
+subtitle: 编译期把 offset 算死
+summary: Glow 用调度器塑造生命周期、用三策略 FFD 打包，最后把 offset 写进 RuntimeBundle；TFLite 与 ExecuTorch 在固定 arena 里做 greedy best-fit；Sekiyama 和 Levental 则先用一次 profiling 补上静态分析看不到的生命周期。它们都没有追求最优解，追求的是「运行时零分配」。
+status: ready
+order: 3
+sources:
+  - label: Glow 2018 · Compiler Design for Distributed Heterogeneous Systems (arXiv:1805.00907)
+    href: https://arxiv.org/abs/1805.00907
+  - label: ExecuTorch · PyTorch 端侧运行时（greedy best-fit 规划器）
+    href: https://github.com/pytorch/executorch
+  - label: Sekiyama et al. 2018 · Profile-guided memory optimization for DNNs (arXiv:1804.10001)
+    href: https://arxiv.org/abs/1804.10001
+  - label: Levental 2022 · Memory Planning for Deep Neural Networks (arXiv:2203.00448)
+    href: https://arxiv.org/abs/2203.00448
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## 静态规划的共同前提
+
+所有编译期规划器都建立在同一个假设上：**完整的生命周期在编译期就能看见**。满足这个假设之后，规划退化成一次性的离线放置：
+
+```text
+输入   每个临时 buffer 的 (size, [birth, last])
+输出   每个 buffer 的 offset + 一个 arena 容量 H
+约束   时间重叠 ⇒ 地址不重叠
+运行时 一次 alloc(H) + N 次地址加法，零分配、零释放
+```
+
+差别在于三件事：生命周期从哪里来（IR 分析 / 调度器 / profiling）、放置用哪种排序与拟合策略、以及放完之后有没有正确性检查。下面四个系统正好代表四种取舍。
+
+## Glow：调度器塑造生命周期
+
+Glow 是早期把静态内存规划做成完整编译流水线的框架（编译器面向 Glow 低层 IR，后端是加速器与嵌入式 CPU）。它的关键设计在论文与源码里都很清楚：
+
+**两阶段 IR。** 高层 IR 是节点数据流图，内存是隐式的；低层 IR 是 **address-only、非 SSA、单基本块**，每个操作数用 `@in` / `@out` / `@inout` 标注读写方向。内存对象分三类：
+
+| 类别 | 生命周期 | 规划方式 |
+| --- | --- | --- |
+| Constant | 全程 | 独立常量区，编译后即可释放 |
+| Placeholder | 跨调用 | 按 input / inout / output 排序 |
+| Activation | 单次推理 | 主要优化对象，alloc / dealloc 界定 |
+
+**生命周期是共同产物。** 默认调度器 `ChildMemSizeBased` 是 Sethi-Ullman 算法的泛化，按「子树最大内存 − 结果大小」排序子节点，先压低峰值；IRGen 再为没有 dealloc 用户的 alloc 补上 dealloc。之后 `IROptimizer` 在地址绑定前继续压缩区间：`DSE` 删无用分配、`HoistDealloc` 上提释放、`SinkAllocas` 下沉创建、`ShareBuffers` 合并读写不冲突的 buffer。
+
+`ShareBuffers` 值得单独说：它按 LLVM linear-scan 的风格给 buffer 编号读写槽（`MAX_SLOT = 4`，`@in` 落在 `N + READ_SLOT`、`@out` 落在 `N + WRITE_SLOT`），读先于写处理；一次完整写会切分 live interval，而 `@inout` 与部分写不终结区间，只把 `sameValue_` 置为 false。这是 **IR 语义层的复用**，和后面分配器的地址层复用互不替代。
+
+**地址分配。** `MemoryAllocator` 在编译期的虚拟地址空间里管理半开区间 `[begin, end)`，不接触真实指针；对齐固定 64 B，`memorySize_ == 0` 表示无界。单对象分配是「段间空洞 first-fit」，实现还带一个带驱逐的 `evictFirstFit`。
+
+主路径是 `allocateAll`：一次性接收全部 ALLOC / FREE，先构建 `BuffInfo` / `LiveInfo` 拿到理论下界 `liveSizeMax`，再用三种策略逐个放置并择优：
+
+```text
+MaxLiveSizeMaxBuffSize   找同时存活总量最大的时刻，从中选最大的缓冲
+                         （同大小再选存活区间最长者）
+MaxLiveSizeMaxBuffTime   找同时存活量最大的时刻，从中选存活区间最长者
+                         （同区间再选最大的缓冲）
+SameOrder                按请求的原始顺序放置（基线）
+```
+
+三个策略依次尝试、取高水位最小者。单个缓冲的放置是带时间过滤的 first-fit：先筛出与它存活区间重叠的已放置段，按结束地址升序尝试「放在每个冲突段之后」的第一个无冲突位置，再更新高水位与该时刻的 liveness。**一旦 `usedSize == liveSizeMax` 立即早停**——这就是「命中下界即最优」的工程版。质量用效率衡量：`η = maxLiveSize / maxUsedSize`，1.0 表示零碎片。若 `liveSizeMax` 本身超过可用容量，`allocateAll` 直接返回 `npos` 快速失败。
+
+**写回运行时。** `RuntimeBundle` 按「常量 → 占位符 → 激活」三段依次分配，产出符号定义与 offset 表。激活区有一个两段式技巧：先用独立分配器算出内部最优布局，再把整块放回主分配器；运行期每个 TensorView 只拿到一个 `offset`。
+
+**它不证最优，但会自检。** debug 构建下 `verifyAllocations` / `verifySegments` 会断言配对、对齐与越界。代价是机制边界：只支持静态 shape 与单基本块，启发式不保证全局最优，64 B 对齐本身产生碎片，而且仓库已于 2025 年归档。
+
+一个合成例子能看清放置效果（4 个 buffer，均 64 B 对齐）：
+
+```text
+B0  [0, 192)    活 t0–t2
+B1  [192, 384)  活 t1–t4
+B2  [0, 128)    活 t3–t6     ← 复用 B0 释放的偏移 0
+B3  [384, 512)  活 t5–t7
+高水位 = 512 B
+```
+
+报告里三组合成负载的下界都是 320 B，实际高水位分别是 320 / 384 / 448 B，对应效率 100% / 83.3% / 71.4%。
+
+## TFLite 与 ExecuTorch：arena 里的 greedy
+
+移动端推理框架把同一思路做成了更小的形态：**一个固定大小的 arena，规划器只决定每个张量在里面的偏移**。
+
+- TFLite 的默认规划器是 greedy-by-size：按大小降序，对每个张量在生命周期冲突的已放张量之间找最小空隙；
+- ExecuTorch 默认是 greedy best-fit，同时开放规划器接口，允许换成自定义算法；
+- 这条路线的最优性依据来自 2020 年的证明：带复用约束的最优规划本身是 NP-complete，所以工程默认启发式。
+
+它们的共同点是**不产生 dealloc**：整个执行期间 arena 一直活着，峰值由规划结果决定。
+
+## Sekiyama：profile 一次，然后装箱
+
+Sekiyama 等人的出发点是：纯静态分析拿不到完整生命周期，那就先跑一次采样（hot propagation 假设：同一模型的不同输入走同样的分配/释放序列）。
+
+**采集。** 用全局计数器 `y` 给每次 alloc / free 编号，得到每个张量的 `w_i`（字节数）与 `[y_i⁻, y_i⁺)`（请求/释放时刻）。采样只覆盖热段时，用 interrupt / resume 把非热段排除；请求序列超出预期就触发重新优化。
+
+**建模成 2D 装箱。** 每个张量是平面上一个矩形：宽 = 生命周期长度，高 = 大小；目标是最小化最高矩形的 y 值。这是 DSA 的又一个等价写法（见 <I18nLink href="/planning/dsa/">Storage Allocation</I18nLink>）。
+
+**best-fit 启发式，O(n²)。** 规则只有三步：
+
+```text
+1. 在已放块上沿形成的候选 offset line 中选最低的（并列取最左）
+2. 在该 offset 处放一个能放下且不碰撞的块，多候选取生命周期最长者
+3. 若该 offset 没有块可放，把这条线上抬（lift up）与最低相邻 line 合并，回到 1
+```
+
+「最低线优先」压峰值，「最长寿命优先」先把最难安置的块安顿好、减少上抬次数。
+
+**结果与代价。** 内存最多降低 **49.5%**，训练/推理最多加速 **4×**；分项看，Inception-ResNet 同 batch 训练 2.19×、换更大 batch 后吞吐 3.95×，推理内存 GoogLeNet −12.6%、ResNet-50 −10.0%，seq2seq 推理内存 −14.6%、延迟 −23.8%。CPLEX 的 MIP 精确解只解出两个小配置（目标值 10,169,344 / 12,202,496 字节），启发式解与它们完全一致，其余全部超时。
+
+限制也很明确：依赖 hot propagation（非热段不优化）、采样本身可能超出物理内存、只优化传播过程中会释放的临时内存（不含权重与梯度）、启发式没有最坏情况保证。
+
+## Levental：把分配器打桩
+
+Levental 的 MemoMalloc 针对的是另一个瓶颈：**多线程 CPU 推理下 malloc/free 本身**。2000 线程时分配可达每秒 2000 万次，caching allocator 仍被锁竞争拖慢。
+
+**用 profiling 修正静态分析的盲区。** 静态 IR 里 efficientnet_b4 只有 379 个中间值、约 50 MB；给分配器打桩后实际捕获到 **57,238 次分配、190 MB**——差了两个数量级（例如 `max_pool2d` 内部的临时分配后立刻释放，IR 上看不到）。实现上用 tagged pointer 把 free 与 malloc 配对（x86-64 只用低 48 位，借高 16 位存唯一 ID，上限 65536 个分配），再用轻量栈追踪把分配归属到算子。
+
+**放置用 greedy by size。** 候选人（bump / MIP / Gergov / greedy-by-size / min-cost flow）里默认选 greedy by size：按大小降序，对生命周期重叠者做 best-fit。它接近 MIP 最优，而且快到**每次 forward 之前都能重算**——MIP 与 min-cost flow 在中间张量上万时直接超时。
+
+**运行时。** 在 TorchScript IR 插两个原语：`prim::AllocateSlab` 一次性分配整块，`prim::AllocateTensor(size, offset)` 返回 `p + offset`。这里有个隐蔽的坑：**offset 必须绑定到算子/结构位置，而不是「第 i 次分配」**，否则 JIT 重排 ResBlock 的两个分支后会非法访存。
+
+**结果与反直觉之处。** 延迟平均 −20%、最多 −40%；但峰值内存与 jemalloc 相当、平均甚至更高——因为整个 forward 期间不释放。dcgan / fcn_resnet50 / regnet_x_8gf 反而变慢，它们的分配大多小于 1 MB，本来就被 jemalloc 的线程缓存低成本服务。**静态规划买的是延迟，不是峰值。**
+
+## 对比
+
+| 系统 | 生命周期来源 | 放置算法 | 是否 profile | 正确性检查 |
+| --- | --- | --- | --- | --- |
+| Glow | 调度器 + IR pass 塑造、IRGen 补 dealloc | 三策略 FFD + first-fit，命中下界早停 | 否 | debug 断言 verify* |
+| TFLite / ExecuTorch | 静态 liveness | greedy-by-size / best-fit | 否 | arena 边界检查 |
+| Sekiyama | 一次采样 | 2D 装箱 best-fit，O(n²) | 是 | 与 MIP 小实例对照 |
+| Levental | 分配器打桩 + 栈追踪 | greedy by size，每次 forward 重算 | 是 | offset 位置绑定 |
+
+四个系统没有一个去解 NP-hard 的最优问题。真正的工程分水岭是**生命周期从哪来**：能静态看见就用 IR，看不见就采样；采样的代价是覆盖率假设，IR 的代价是漏掉算子内部临时分配。下一步是让规划结果可认证——见 <I18nLink href="/planning/arena/">Certified Arena</I18nLink>。

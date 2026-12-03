@@ -1,0 +1,121 @@
+---
+title: Runtime Reuse
+subtitle: Queue progress as the reclaim clock
+summary: "Dynamic sizes, backend workspace and asynchronous execution defeat compile-time computation, so the offset is left to runtime: allocation and release are bound to the device queue timeline, and whether a block can be reused with zero synchronisation is decided by whether its death frontier is dominated. The ringbuffer is not a circular array but a multi-axis vector clock."
+status: ready
+order: 5
+sources:
+  - label: IREE · Stream dialect Transforms (refine-usage / reuse-allocations / emplace-transients)
+    href: https://github.com/iree-org/iree/tree/main/compiler/src/iree/compiler/Dialect/Stream/Transforms
+  - label: IREE · HAL pool (reservation and death frontier)
+    href: https://github.com/iree-org/iree/blob/main/runtime/src/iree/hal/pool.h
+  - label: TVM Relax 2023 · end-to-end compilation and storage pool reuse (arXiv:2311.02103)
+    href: https://arxiv.org/abs/2311.02103
+updated: 2026-12-03
+---
+
+## Three reasons static planning is not enough
+
+Making the plan static assumes that “lifetimes are fully visible at compile time”. In a real inference stack these three conditions often fail to hold:
+
+- **Dynamic shapes.** Batch size, sequence length and bucket partitioning are only determined at runtime; static analysis can only produce symbolic ranges, so `offset` cannot be pinned down.
+- **Backend workspace.** cuBLAS / cuDNN / custom kernels request temporary space that the compiler cannot see; its size depends on the library version and the algorithm chosen.
+- **Asynchrony and multiple streams.** Two tensors that do not overlap in SSA order may be in flight at the same time on different streams; conversely, hardware advances execution queue by queue, so compile-time “time” and device “time” are not the same thing.
+
+These three facts push runtime reuse to the fore. Its central question is no longer “how to pack”, but: **when can a just-freed block be safely handed to the next requester?**
+
+## Three runtime mechanisms
+
+| Mechanism | Reclaim criterion | Typical implementation | Weakness |
+| --- | --- | --- | --- |
+| Pooling / caching allocator | explicit `free` | jemalloc, PyTorch caching allocator | the caller must pair calls correctly; reusable immediately after free, but only within the same process |
+| Queue-ordered allocation | queue completion order | `cuMemAllocAsync` / `cuMemFreeAsync` + `CUmemoryPool` | reuse waits for the queue to advance, which may introduce a wait |
+| Epoch / frontier reuse | multi-axis progress vector | IREE `iree_hal_pool_t` | requires maintaining a vector clock; complex to implement |
+
+The one that genuinely handles multiple queues, multiple devices and branching execution is the third. Treating all stream / device queues as one vector and recording each block's progress along every axis at release gives the block a **death frontier**; whether a new request can reuse that block with zero synchronisation depends on whether the requester's own frontier already dominates the frontier at release.
+
+## The IREE division of labour: compute exactly what compile time can, leave the rest to runtime
+
+IREE does not take the route of “one global packer that pins down every offset”; instead it splits planning across several passes in the Stream dialect (`compiler/src/iree/compiler/Dialect/Stream/Transforms/`):
+
+```text
+refine-usage          whole-program analysis, annotating every resource with a
+                      lifetime (transient / global / external) and usage
+schedule-allocation   turn implicit resource management into explicit
+                      stream.resource.alloca / dealloca + !stream.timepoint chains
+reuse-allocations     main path: walk back along timepoints and reuse a resource
+                      already deallocated with the same size / type / affinity
+emplace-transients    experimental slot packing: allocations in mutually exclusive
+                      branches share one slot; the slot size is the conservative max of its members
+pack-constants        pack constant backing storage
+layout-slices         compute alignment, padding and offset for packed slices
+```
+
+The safety of the main path, `reuse-allocations`, rests not on interval estimation but on **SSA dominance + timepoint semantics**: two resources are merged only when “the release definitely precedes the reuse” holds on the timeline. This is more conservative than interval packing, but it does not need to guess lifetime boundaries.
+
+`emplace-transients` is closer to packing: allocations in mutually exclusive branches (for example the two arms of an `scf.if`) can share one slot. But it is currently marked experimental: it supports a single storage buffer only, supports no function calls, and handles only fully mutually exclusive liveness.
+
+The real global peak-memory optimisation is not on this chain: **static sizes go through static planning; dynamic sizes leave the offset to runtime**. That is also why IREE's Stream layer handles static and dynamic shapes at the same time — it only guarantees “who is live when”, not “what the address is”.
+
+## HAL: queue-ordered allocation and the death frontier
+
+The “Transient Tensor Ringbuffer” from the design docs is not a circular array; it is queue-ordered allocation at the HAL layer:
+
+```text
+iree_hal_device_queue_alloca()     allocation bound to device-queue wait/signal semaphores
+iree_hal_device_queue_dealloca()   release also ordered on the queue timeline
+```
+
+There are two backend implementations:
+
+- **CUDA / HIP**: mapped directly onto the device memory pools (`CUmemoryPool`) of `cuMemAllocAsync` / `cuMemFreeAsync`. A freed block becomes reusable only once every earlier operation on that stream has completed — the hardware implements “reclaim by queue progress”.
+- **The generic software pool** (`iree_hal_pool_t`): manages one contiguous address range itself; an allocation returns a 32-byte reservation: `{ offset, length, block_handle, slab_index }`. Blocks are managed with strategies such as TLSF, and whether a recycled block can be reused depends on whether its **death frontier** is dominated by the requester's frontier.
+
+A frontier is a vector, `{ axis → value }`, with one progress value per execution axis. Release records the vector at that moment; a request compares whether its own vector lags nowhere (a dominance check). `acquire_reservation()` returns five results:
+
+```text
+OK               the recycled block's death frontier is dominated → zero-sync reuse
+OK_FRESH         a never-used offset range, no frontier to check
+OK_NEEDS_WAIT    the block is granted, but its previous owner may still be running → the queue scheduler inserts an implicit wait
+EXHAUSTED        no block available for now → wait for a notification and retry (common in a steady-state pipeline)
+OVER_BUDGET      the request is legal but exceeds the pool budget
+```
+
+Compared with a classic ringbuffer, every part changes form:
+
+| Classic ringbuffer | IREE's pool |
+| --- | --- |
+| head / tail increase monotonically | frontier increases monotonically along multiple axes |
+| `tail − head < cap` tests fullness | frontier dominance check |
+| wraparound reuse | splitting and reclaiming offset space |
+| single producer, single consumer | multiple queues, multiple devices, branches |
+
+The root of the difference is that a frontier is a multi-axis vector: one release may advance only a single axis while the others have not arrived, so “can this be reused” is a per-axis comparison rather than a scalar one. This is exactly what compile-time static packing cannot do.
+
+## Dynamic shapes and failure modes
+
+An offset for a dynamic size is only known at runtime, so the dimension information is carried explicitly: IREE passes actual sizes on a dispatch through `argument_dims` / `result_dims`; the Stream layer is responsible only for lifetimes, and the HAL allocates at the actual size. TVM Relax follows the same family of ideas: after deciding liveness, it reclaims reused GPU memory through a storage pool.
+
+Failure modes must be designed just as clearly:
+
+- `EXHAUSTED` is not an error; waiting for one notification and retrying is normal in a steady-state pipeline;
+- `OVER_BUDGET` is a rejection: the planned budget is insufficient, and compile time must raise the limit or change the schedule;
+- `OK_NEEDS_WAIT` disguises “memory safety” as one implicit wait; the cost is latency, and what it buys is not requiring manual synchronisation from the user.
+
+## Run it yourself
+
+IREE runs Stream planning by default. To dump the IR before and after planning:
+
+```bash
+iree-compile --iree-hal-target-device=local input.mlir -o out.vmfb
+
+# print the IR after lifetime annotation
+iree-compile --iree-hal-target-device=local \
+  --mlir-print-ir-after=iree-stream-refine-usage input.mlir 2> after-refine.mlir
+
+# check whether a pass has this name in your version
+iree-compile --iree-hal-target-device=local \
+  --mlir-print-ir-after-all input.mlir 2> all.mlir
+```
+
+In the dumped IR, `!stream.resource<transient>` marks the temporary resources that participate in reuse, and the timepoint chains on `stream.resource.alloca` / `dealloca` are the lifetimes the runtime ringbuffer sees. Pass names change between versions, so use the last command to locate them; the relevant sources are in `compiler/src/iree/compiler/Dialect/Stream/Transforms/` and `runtime/src/iree/hal/pool.h`, and the only contract between the compile-time and runtime sides is the timepoint.

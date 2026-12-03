@@ -1,0 +1,137 @@
+---
+title: Static Planners
+subtitle: Offsets fixed at compile time
+summary: Glow shapes lifetimes with the scheduler and packs with a three-strategy FFD, then writes the offsets into the RuntimeBundle; TFLite and ExecuTorch do greedy best-fit in a fixed arena; Sekiyama and Levental first run a profiling pass to fill in the lifetimes static analysis cannot see. None of them chases the optimum; what they chase is “zero allocations at runtime”.
+status: ready
+order: 3
+sources:
+  - label: Glow 2018 · Compiler Design for Distributed Heterogeneous Systems (arXiv:1805.00907)
+    href: https://arxiv.org/abs/1805.00907
+  - label: ExecuTorch · PyTorch on-device runtime (greedy best-fit planner)
+    href: https://github.com/pytorch/executorch
+  - label: Sekiyama et al. 2018 · Profile-guided memory optimization for DNNs (arXiv:1804.10001)
+    href: https://arxiv.org/abs/1804.10001
+  - label: Levental 2022 · Memory Planning for Deep Neural Networks (arXiv:2203.00448)
+    href: https://arxiv.org/abs/2203.00448
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## The shared premise of static planning
+
+Every compile-time planner rests on the same assumption: **complete lifetimes are visible at compile time**. Once that holds, planning degenerates into a one-off offline placement:
+
+```text
+Input        (size, [birth, last]) for every temporary buffer
+Output       an offset for every buffer + one arena capacity H
+Constraint   time overlap ⇒ address overlap forbidden
+Runtime      one alloc(H) + N address additions, zero allocation, zero freeing
+```
+
+The differences come down to three things: where lifetimes come from (IR analysis / the scheduler / profiling), which sorting and fitting strategy placement uses, and whether any correctness check follows placement. The four systems below represent exactly four such trade-offs.
+
+## Glow: the scheduler shapes lifetimes
+
+Glow is an early framework that turned static memory planning into a complete compiler pipeline (the compiler targets Glow's low-level IR; the backends are accelerators and embedded CPUs). Its key design is clear from both the paper and the source:
+
+**Two-stage IR.** The high-level IR is a node dataflow graph and memory is implicit; the low-level IR is **address-only, non-SSA, single basic block**, and every operand is annotated with a read/write direction via `@in` / `@out` / `@inout`. Memory objects fall into three classes:
+
+| Class | Lifetime | How it is planned |
+| --- | --- | --- |
+| Constant | whole run | separate constant region, can be released after compilation |
+| Placeholder | across calls | ordered as input / inout / output |
+| Activation | single inference | the main optimisation target, bounded by alloc / dealloc |
+
+**Lifetimes are a joint product.** The default scheduler `ChildMemSizeBased` generalises the Sethi-Ullman algorithm, ordering child nodes by “maximum subtree memory − result size” to lower the peak first; IRGen then adds a dealloc to every alloc that has no dealloc user. After that `IROptimizer` keeps shrinking intervals before address binding: `DSE` deletes useless allocations, `HoistDealloc` moves freeing up, `SinkAllocas` moves creation down, and `ShareBuffers` merges buffers whose reads and writes do not conflict.
+
+`ShareBuffers` deserves a paragraph of its own: in the style of LLVM linear scan it numbers read/write slots for buffers (`MAX_SLOT = 4`, `@in` falls at `N + READ_SLOT`, `@out` at `N + WRITE_SLOT`), processing reads before writes; a full write splits the live interval, while `@inout` and partial writes do not end the interval and only set `sameValue_` to false. This is **reuse at the IR-semantics level**, and it does not substitute for the address-level reuse in the allocator below, nor the other way round.
+
+**Address allocation.** `MemoryAllocator` manages half-open intervals `[begin, end)` in a compile-time virtual address space and never touches real pointers; alignment is fixed at 64 B, and `memorySize_ == 0` means unbounded. Single-object allocation is “first-fit over holes between segments”, and the implementation also carries an `evictFirstFit` with eviction.
+
+The main path is `allocateAll`: it takes all ALLOC / FREE events at once, first builds `BuffInfo` / `LiveInfo` to obtain the theoretical lower bound `liveSizeMax`, then places objects one by one with three strategies and keeps the best:
+
+```text
+MaxLiveSizeMaxBuffSize   find the instant with the largest simultaneously-live total, then pick the
+                         largest buffer at it (on a size tie, the one with the longest live interval)
+MaxLiveSizeMaxBuffTime   find the instant with the largest simultaneously-live total, then pick the
+                         buffer with the longest live interval at it (on an interval tie, the largest)
+SameOrder                place in the original request order (baseline)
+```
+
+All three strategies are tried in turn and the one with the smallest high-water mark wins. Placing a single buffer is first-fit with time filtering: first select the already-placed segments that overlap its live interval, then, in ascending end-address order, try the first conflict-free position “after each conflicting segment”, and update the high-water mark and the liveness at that instant. **As soon as `usedSize == liveSizeMax` it stops early** — this is the engineering version of “hitting the lower bound means optimal”. Quality is measured by efficiency: `η = maxLiveSize / maxUsedSize`, where 1.0 means zero fragmentation. If `liveSizeMax` itself exceeds the available capacity, `allocateAll` returns `npos` straight away, failing fast.
+
+**Writing back to runtime.** `RuntimeBundle` allocates in three sections in order — “constants → placeholders → activations” — and produces symbol definitions and an offset table. The activation region has a two-stage trick: first compute the optimal internal layout with a separate allocator, then put that whole block back into the main allocator; at runtime each TensorView receives only an `offset`.
+
+**It does not prove optimality, but it does self-check.** In debug builds `verifyAllocations` / `verifySegments` assert pairing, alignment and out-of-bounds access. The price is the limits of the mechanism: only static shapes and a single basic block are supported, the heuristic does not guarantee global optimality, the 64 B alignment itself produces fragmentation, and the repository was archived in 2025.
+
+One synthetic example makes the placement visible (4 buffers, all 64 B aligned):
+
+```text
+B0  [0, 192)     live t0–t2
+B1  [192, 384)   live t1–t4
+B2  [0, 128)     live t3–t6     ← reuses offset 0 freed by B0
+B3  [384, 512)   live t5–t7
+high-water mark = 512 B
+```
+
+In the report the lower bound for all three synthetic workloads is 320 B, while the actual high-water marks are 320 / 384 / 448 B, corresponding to efficiencies of 100% / 83.3% / 71.4%.
+
+## TFLite and ExecuTorch: greedy in a fixed arena
+
+Mobile inference frameworks reduce the same idea to a smaller form: **one fixed-size arena, and the planner only decides each tensor's offset inside it**.
+
+- TFLite's default planner is greedy-by-size: sort by size descending and, for each tensor, find the smallest gap between already-placed tensors whose lifetimes conflict;
+- ExecuTorch defaults to greedy best-fit and also exposes a planner interface, allowing a custom algorithm to be swapped in;
+- the optimality argument for this route comes from a 2020 proof: optimal planning with reuse constraints is itself NP-complete, so engineering defaults to heuristics.
+
+What they share is that **no dealloc is produced**: the arena stays alive for the whole execution, and the planning result determines the peak.
+
+## Sekiyama: profile once, then pack
+
+Sekiyama et al. start from this: pure static analysis cannot obtain complete lifetimes, so run one sample first (the hot propagation assumption: different inputs to the same model follow the same alloc/free sequence).
+
+**Collection.** A global counter `y` numbers every alloc / free, giving each tensor `w_i` (byte count) and `[y_i⁻, y_i⁺)` (request/release instants). When sampling covers only the hot sections, interrupt / resume excludes the non-hot sections; if the request sequence exceeds expectations, re-optimisation is triggered.
+
+**Modelled as 2D bin packing.** Each tensor is a rectangle on the plane: width = lifetime length, height = size; the goal is to minimise the y value of the highest rectangle. This is yet another equivalent formulation of DSA (see <I18nLink href="/planning/dsa/">Storage Allocation</I18nLink>).
+
+**The best-fit heuristic, O(n²).** There are only three rules:
+
+```text
+1. among the candidate offset lines formed by the top edges of placed blocks, pick
+   the lowest one (leftmost on a tie)
+2. at that offset place a block that fits without collision; among several
+   candidates take the one with the longest lifetime
+3. if no block can be placed at that offset, lift the line up and merge it with the
+   lowest adjacent line, then go back to 1
+```
+
+“Lowest line first” lowers the peak; “longest lifetime first” settles the hardest blocks first and reduces the number of lifts.
+
+**Results and cost.** Memory drops by up to **49.5%**, and training/inference speeds up by up to **4×**; broken down: Inception-ResNet training at the same batch is 2.19× faster, throughput with a larger batch 3.95×; inference memory −12.6% for GoogLeNet and −10.0% for ResNet-50; seq2seq inference memory −14.6%, latency −23.8%. CPLEX's exact MIP solved only two small configurations (objective values 10,169,344 / 12,202,496 bytes), and the heuristic solution matched them exactly; everything else timed out.
+
+The limitations are equally clear: it depends on hot propagation (non-hot sections are not optimised), the sample itself may exceed physical memory, it optimises only temporary memory released during propagation (excluding weights and gradients), and the heuristic has no worst-case guarantee.
+
+## Levental: instrumenting the allocator
+
+Levental's MemoMalloc targets a different bottleneck: **malloc/free itself under multithreaded CPU inference**. With 2000 threads allocations can reach 20 million per second, and even a caching allocator is still slowed by lock contention.
+
+**Using profiling to correct the blind spots of static analysis.** In the static IR efficientnet_b4 has only 379 intermediate values, about 50 MB; instrumenting the allocator actually captures **57,238 allocations, 190 MB** — two orders of magnitude apart (for example, a temporary allocated inside `max_pool2d` is freed immediately and is invisible in the IR). The implementation pairs free with malloc using tagged pointers (x86-64 uses only the low 48 bits, borrowing the high 16 bits for a unique ID, up to 65536 allocations), then attributes allocations to operators with a lightweight stack trace.
+
+**Placement uses greedy by size.** Among the candidates (bump / MIP / Gergov / greedy-by-size / min-cost flow), greedy by size is the default: sort by size descending and do best-fit against lifetime overlaps. It comes close to the MIP optimum and is fast enough to **recompute before every forward pass** — MIP and min-cost flow simply time out once the intermediate tensors exceed ten thousand.
+
+**Runtime.** Two primitives are inserted into the TorchScript IR: `prim::AllocateSlab` allocates the whole block at once, and `prim::AllocateTensor(size, offset)` returns `p + offset`. There is a hidden trap here: **an offset must bind to an operator/structural position, not to “the i-th allocation”**, otherwise the JIT reordering the two branches of a ResBlock leads to an illegal memory access.
+
+**Results and the counter-intuitive part.** Latency is −20% on average and up to −40%; but peak memory is comparable to jemalloc and on average even higher — because nothing is freed during the whole forward pass. dcgan / fcn_resnet50 / regnet_x_8gf actually get slower: most of their allocations are smaller than 1 MB and were already served cheaply by jemalloc's thread cache. **Static planning buys latency, not peak.**
+
+## Comparison
+
+| System | Source of lifetimes | Placement algorithm | Profiles? | Correctness check |
+| --- | --- | --- | --- | --- |
+| Glow | scheduler + IR passes shape them, IRGen adds dealloc | three-strategy FFD + first-fit, early stop on hitting the lower bound | No | debug asserts verify* |
+| TFLite / ExecuTorch | static liveness | greedy-by-size / best-fit | No | arena bounds checks |
+| Sekiyama | one sample | 2D bin packing best-fit, O(n²) | Yes | comparison against MIP on small instances |
+| Levental | allocator instrumentation + stack traces | greedy by size, recomputed before every forward | Yes | offset position binding |
+
+None of the four systems solves the NP-hard optimal problem. The real engineering divide is **where lifetimes come from**: if they are statically visible, use the IR; if not, sample. The price of sampling is a coverage assumption; the price of the IR is missing temporaries allocated inside operators. The next step is making the planning result certifiable — see <I18nLink href="/planning/arena/">Certified Arena</I18nLink>.

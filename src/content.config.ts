@@ -111,4 +111,35 @@ const iree = defineCollection({
   schema: ireeSchema,
 });
 
-export const collections = { passes, pgo, mlir, iree };
+/**
+ * Planning 版块：把张量生命周期变成地址（经典 DSA 理论 → 编译器静态规划 → 运行时复用），
+ *   src/content/planning/zh/overview.mdx → /planning/overview/
+ *   src/content/planning/en/overview.mdx → /en/planning/overview/
+ */
+const planningSchema = z.object({
+  /** 页面标识，如 DSA Theory */
+  title: z.string(),
+  /** 当前语言的短名，如「存储分配的近似比链条」 */
+  subtitle: z.string(),
+  /** 列表与 meta description 用的一句话 */
+  summary: z.string(),
+  status: z.enum(['ready', 'draft']).default('ready'),
+  order: z.number().default(100),
+  /** 这一页的主要资料来源：论文 / 文档 / 仓库，页尾统一渲染成链接列表 */
+  sources: z
+    .array(
+      z.object({
+        label: z.string(),
+        href: z.string(),
+      }),
+    )
+    .default([]),
+  updated: z.coerce.date().optional(),
+});
+
+const planning = defineCollection({
+  loader: glob({ base: './src/content/planning', pattern: '**/*.{md,mdx}' }),
+  schema: planningSchema,
+});
+
+export const collections = { passes, pgo, mlir, iree, planning };
