@@ -1,0 +1,113 @@
+---
+title: Systems
+subtitle: Contracts, schedules, and granularity
+summary: "The closer to special-purpose hardware, the earlier, more static and more scheduling-coupled the allocation: LATTICE turns planning into a contract the schedule must obey, Cerebras makes buffer allocation a by-product of place & route on a 2-D grid with 48KB per PE; a general-purpose stack falls back to exact compile-time reuse plus a runtime pool as a backstop, Luminal adds a search step, and module splitting changes the unit of planning from bytes to files."
+status: ready
+order: 6
+sources:
+  - label: LATTICE · unified scheduling, memory planning and pipeline restructuring (arXiv:2607.17422)
+    href: https://arxiv.org/abs/2607.17422
+  - label: qualcomm/hexagon-mlir (LowerConstantsSeparatelyPass and constant module splitting)
+    href: https://github.com/qualcomm/hexagon-mlir
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## One pattern
+
+Put <I18nLink href="/planning/static/">Static Planners</I18nLink> and <I18nLink href="/planning/runtime/">Runtime Reuse</I18nLink> side by side, and one clear pattern emerges:
+
+**The closer to special-purpose hardware, the earlier, more static and more scheduling-coupled the allocation; the closer to a general-purpose GPU / CPU, the more it leans toward “exact compile-time reuse + a runtime pool as a backstop”.**
+
+This page picks four systems to show both ends of that spectrum and the space between. What they share is that memory is not as simple as “put a few rectangles into one address space”: the shape of planning is decided by the hardware and the execution model.
+
+## LATTICE: planning is a scheduling contract
+
+LATTICE targets Da Vinci-class NPUs: the command DAG runs on the Cube / Vector / Scalar and MTE pipelines, and on-chip memory is split into several explicitly managed buffer levels — L1, UB and L0A/L0B/L0C.
+
+It exposes a pair of **two-way constraints**:
+
+- Different legal topological orders keep only the original predecessor edges, yet make the logical L1+UB peak vary by **21.2%–81.2%** — order decides the geometry of lifetimes;
+- Conversely, address reuse after materialisation (DLR) introduces **550,492 access-level reuse constraints**; deleting edges by topology alone while ignoring them yields **36,399 ownership violations** — the “faster” schedule is not executable at all.
+
+So LATTICE raises memory planning to a first-class contract that scheduling must obey, in three stages:
+
+```text
+MPAS  reorder the command DAG into a memory-friendly order
+      Kahn traversal, pick the next command by the lexicographic key (L, Δ, −C, inputpos, id)
+      pull FREE forward, push ALLOC back, prefer large frees / small allocations at the same level
+      use bottom level to avoid slowing down the critical path
+
+DLR   deterministically place and reclaim physical buffers layer by layer
+      keep a free list sorted by offset, best-fit picks the smallest hole
+      pin operands against eviction; with no hole, choose a victim by priority
+      SPILL_OUT / SPILL_IN when necessary (swap a block out to DDR and back)
+
+CPE   compress makespan while keeping the plan unchanged
+      start from Freeze, use slack to guide seeds and bounded adjacent swaps
+      accept only candidates whose layout, events, residency peak, spill count and DDR traffic
+      are all unchanged and whose makespan is smaller
+```
+
+The third stage is what makes it a contract: any reordering must keep `P_mem = (x*, Λ*, E_reuse)` unchanged — the address mapping, the residency mapping and the reuse constraints may not move at all.
+
+The paper reports: against the strongest external method, peak memory / extra DDR traffic / spill count / makespan drop by **18.3% / 20.4% / 14.1% / 16.3%** respectively, and CPE takes another **12.1%** off. This workspace has a reproduction of the algorithm on a 15-command synthetic instance; see <I18nLink href="/planning/bench/">Benchmarks</I18nLink>.
+
+## Cerebras / wafer-scale: where malloc does not exist
+
+WSE is a 2-D mesh of 730k–900k PEs, each with only **48KB of local SRAM + a SIMD ALU** and no shared memory or cache hierarchy; communication runs over single-edge circuit switching between mesh neighbours, a chip-wide broadcast costs about 100–1000 cycles, all-to-all costs 10⁵–10⁶ cycles, and host sync about 7000 cycles.
+
+On such a machine, **buffer allocation is not the allocator's job but a by-product of place & route**. Scheduling the whole graph decides four things at once:
+
+1. which PEs each tensor slab lands on (layout / placement);
+2. each PE's SRAM footprint — code and data are squeezed into the same 48KB, so a kernel that is too big does not fit;
+3. each PE's queue / virtual-channel depth (WSE-2 has 24 routable colours, WSE-3 has 8 input queues and 28 task IDs);
+4. whether data resides or flows (weight streaming moves weights off the wafer).
+
+Classic DSA packs by lifetime inside a **one-dimensional address space**; wafer-scale does a space-time budget over a **2-D PE grid plus per-PE SRAM / queues**, where the cost model is communication distance rather than bytes, and there is no global allocator — when something does not fit, the move is not to “find another range of addresses” but to change the tile, split the schedule, or stream the weights in.
+
+Two scheduling systems in this direction deserve a note: **BTA** inserts a tiling loop around attention and picks the per-tile batch from the activation memory budget — the baseline loses 53% throughput at 128 experts and 86% at low top_k with high sparsity, while BTA lifts CS-3 / CS-2 by 23% / 21% respectively. **MeshRT** compiles the **structure** of runtime dynamics (batching, MoE routing) into the per-core schedule; schedules over budget are segmented, and segment boundaries use collective completion semantics for deadlock-free reconfiguration. At the abstract level, throughput is 56× higher than WaferLLM and latency 4.5–7.0× lower than H200 SGLang (such cross-scale comparisons are only order-of-magnitude).
+
+## Luminal: remove buffers first, then pack
+
+Luminal is a “search + compile” framework: it expands every operator in the graph into multiple candidate implementations, searches on real hardware (`Evaluator::measure`) for the fastest combination, then compiles with the plan the search selected. Memory planning comes after the search, in two steps:
+
+**Step one: DPS + one-shot bufferization.** First a destination-passing style rewrite (operands 0/1 are inputs, operand 2 is the destination, and result 0 must share storage with the destination — note that this is not the same as allowing inputs to be overwritten), then MLIR-style one-shot bufferization: every op declares Must / May ties through `Bufferizable::alias_info`, checked against writability, read-after-write, same-use exemption and cross-operand permit. **Refusing a tie is not an error**; it just allocates a new buffer.
+
+**Step two: arena first-fit.** The remaining buffers project their lifetimes onto DAG nodes, so buffers with a strict order can be reused; `plan_slab` / `plan_arena` do first-fit packing in request order. It explicitly does not chase optimality: a capacity error only says that this algorithm found no placement; it does not mean no placement exists.
+
+Luminal's design points at an easily missed fact: **the real lever for saving memory is bufferization, not packing** — the intermediate buffers removed by Must ties are worth more than any change of packing algorithm, and the arena only cleans up what is left. In its Llama3-8B case the F32 fully resident arena is 61,656,599,552 B (57.42 GiB), of which weights are 32,121,044,992 B; searching 200 candidates takes 446.93 s, and pinned host allocation accounts for 43.8%. To cut such a large search down, it prunes by bucket bounds before searching: 6 huge tensor classes, 121 producer classes and 654 e-nodes are dropped.
+
+## Module splitting: granularity is itself planning
+
+Strictly speaking, module splitting does not change the total weight bytes, but it changes the **peak and the granularity**, so it is part of memory planning. `qualcomm/hexagon-mlir` is the most typical case:
+
+```text
+strip llvm.mlir.global constants from the main module into N constants-only modules
+the main module keeps only extern declarations
+--lower-constants-separately buckets by a hardcoded 500MB (5e8 byte) cap
+constant modules must be NoOptimization (otherwise O2/O3 drops pure-constant globals as dead code)
+compile constants into a .so first, link the main .so with -L/-l
+```
+
+Three things in return: the main module IR no longer embeds weight blobs; each `.so` has an upper size bound, so the device can load / map it in pieces; compile-time peak drops. The limits are concrete too: the threshold is not configurable, `estimateConstantTensorMemoryFootprint` returns `int`, past 2GB it overflows, and the pass has no unit tests.
+
+## Side by side
+
+| Dimension | LATTICE | Cerebras / wafer-scale | Luminal | Module splitting |
+| --- | --- | --- | --- | --- |
+| When allocation happens | Compile time (deterministic trace replay) | Compile time (fixed by the schedule / place & route) | Compile time + on-hardware timing during search | Link time |
+| Reuse granularity | Layered residency (offset ranges in L1 / UB / L0) | PE-local SRAM + queue depth | Buffer-level first-fit offsets | A whole constant `.so` (≤500MB) |
+| Profiling | No (uses the artifact command trace) | No (static compilation) | Yes (candidate implementations timed on hardware) | No |
+| Dynamic shapes | Static command DAG | VTS handles heterogeneous shapes at compile time | Specialised per bucket | Not applicable |
+| Peak estimate | Logical peak + physical residency `M_res` | 48KB footprint per PE + activation budget | Total arena span | Byte upper bound per `.so` |
+| Overflow handling | Spill to DDR, pick a victim, verifier rejection | Shrink the tile, split the schedule, weight streaming | Reports “no placement found” | Integer overflow / symbol clash |
+| Planning vs. scheduling | Contract (tightly coupled) | The same thing | Decoupled (search, then planning) | Orthogonal (a granularity layer) |
+
+## Conclusion
+
+None of the four systems is “a better DSA solver”. Each answers a different question: how scheduling order and address reuse constrain each other (LATTICE), how to turn memory into layout when there is no address space (Cerebras), how candidate implementations and buffer lifetimes are decided together (Luminal), and whether weights can be moved out of code modules (module splitting).
+
+What they share: **memory planning is never an isolated packing step; it is always embedded in some execution model**. Understanding that is more useful than memorising a few more heuristics.

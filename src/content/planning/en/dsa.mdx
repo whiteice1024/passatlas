@@ -1,0 +1,185 @@
+---
+title: Storage Allocation
+subtitle: The DSA approximation chain
+summary: Given a capacity, ask whether a legal offset assignment exists — this problem is strongly NP-hard even when buffer sizes are only 1 and 2. But for the unit-size online version the optimum is exactly the density; Chrobak–Ślusarek align the two with a cloning reduction and obtain the first constant-factor approximation, which later improved from 40 all the way to 2+ε.
+status: ready
+order: 2
+sources:
+  - label: Levental 2022 · Memory Planning for Deep Neural Networks (§2.3 surveys the DSA approximation-ratio chain)
+    href: https://arxiv.org/abs/2203.00448
+  - label: Sekiyama et al. 2018 · Profile-guided memory optimization for DNNs (2D bin packing and MIP modelling)
+    href: https://arxiv.org/abs/1804.10001
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## Two problems: online and offline
+
+The theoretical literature splits “turning lifetimes into addresses” into two versions, whose optima have a completely different structure:
+
+```text
+DPU (online)   blocks arrive in time order, each with interval [f_i, l_i), height
+               uniformly 1. An address must be given before the next block is read;
+               sharing an address requires non-overlapping times.
+               Chrobak & Ślusarek 1988 §2
+
+DSA (offline)  all requests (r_i, d_i, s_i) are known in advance, so they may be
+               placed in any order. Intersecting address intervals ⇒ time intervals
+               must be disjoint. Goal: minimise peak M.
+               Chrobak & Ślusarek 1988 §4
+```
+
+DPU is the special case of DSA that ignores size and forces placement in time order. Conversely, DSA is DPU plus two conditions: every block has a different height, and placement must be contiguous.
+
+## How hard: NP-completeness
+
+The decision version of DSA is: given a capacity `M`, does an offset assignment exist that satisfies every constraint?
+
+- **Garey & Johnson 1979**: the problem stays strongly NP-hard even when all `s_i ∈ {1, 2}`.
+- **Ślusarek 1987**: the problem stays NP-hard even when every buffer's lifetime length is ≤ 3; when all block lengths are 3, the unit-size UDPU is also NP-complete.
+
+Where does the hardness actually come from? Drop the “contiguous” condition and allow a buffer to be stored in several pieces, and the problem degenerates into the weighted clique problem on an interval graph, solvable in polynomial time. **The difficulty is exactly contiguity (addresses must be contiguous)** — every alignment, padding and fragmentation problem in engineering is also a by-product of this one condition.
+
+## The online version: the optimum is exactly the density
+
+With uniform height, define the density (the number of blocks alive at any instant):
+
+```text
+D(V) = max_t |{ i : t ∈ [f_i, l_i) }|
+```
+
+Chrobak & Ślusarek Theorem 1 (p.489): **the optimum of the online version, `OPT(V)`, equals `D(V)`**, and running first-fit after sorting by birth time `f_i` uses exactly `D(V)` addresses.
+
+Behind this is the perfection of interval graphs: take blocks as vertices and time overlap as edges, and the conflict graph is an interval graph; addresses are colours, a legal assignment is a proper colouring, and the chromatic number of an interval graph equals its maximum clique. So “greedy colouring in time order” is optimal online — as long as every block is the same size.
+
+## What greed costs: 3 and 4
+
+As soon as sizes are not uniform, or the future is not visible, the bounds immediately get worse.
+
+**The online lower bound is 3.** Theorem 2 (p.493): no online strategy can guarantee `≤ (3 − ε)·D + δ`. The proof is an adversary game: copy any successful strategy into each of 4 adjacent time windows, then add 1–2 blocks depending on how the 4 address sets merge, forcing out `3n − 2` addresses while the density increases by only 1. The intuition: an online algorithm cannot see the future, and the four “echoes” invalidate reuse of every available address.
+
+**The lower bound for first-fit is 4, and can be pushed to 4.4.** Theorem 3 (p.495) proves that `FF < (4 − ε)·D + δ` does not hold; the key counterexample (Lemma 2, p.493) satisfies `D = n` and `FF ≥ 4n − 9`. Section 5 of the paper says a more elaborate generalisation can push the lower bound to `≥ 4.4`, but gives no proof.
+
+**In the equal-length special case first-fit is already optimal.** In UDPU (all blocks of equal length) `FF ≤ 2D − 1`, and the constant 2 is tight; at the same time, any algorithm that “does not open a new address while a used address still has a gap” has a performance ratio no lower than 2. So in this family there is no worse case for first-fit.
+
+## The cloning reduction: DSA back to an online problem
+
+This is Chrobak & Ślusarek's best-known step (Theorem 6, p.497). Let `h = FF(V)` and let `a_i` be the address of block `v_i` in first-fit; then:
+
+```text
+clone v_i into 2^(a_i − 1) copies
+each copy has size 2^(h − a_i) and exactly the same lifetime as v_i
+```
+
+On this inflated instance `T`, **BDS places blocks isomorphically to the original first-fit**, and `OPT(T) = D(T)` — that is, the DSA ratio problem is mapped exactly onto the DPU ratio problem:
+
+```text
+FF(V) / D(V)  =  BDS(T) / D(T)
+```
+
+BDS (Buddy-Decreasing-Size) itself has only three steps: sort by size descending, place each block at the lowest available address, and handle only sizes that are powers of 2.
+
+Note the limits of this reduction: after cloning, the total size each block expands to is `2^(h−1)`, an exponentially inflated **ratio isomorphism**, not a polynomial-time reduction, so it cannot be used to prove NP-hardness, nor does it transfer approximation ratios directly. But it yields two useful corollaries:
+
+- for any `r < 4` there is an instance with `BDS / OPT > r`;
+- on UDSA (sizes restricted to powers of 2) the asymptotic ratio of BDS is **exactly 4** — the first polynomial-time constant-factor approximation for this NP-complete special case. Generalised to arbitrary sizes with a buddy system, the ratio doubles.
+
+The paper itself says this constant is too large to be practical; the classificatory value of “a constant-factor approximation exists” outweighs its engineering value.
+
+## The approximation-ratio chain
+
+```text
+Just (~1986)               O(ω log ω)          logarithmic approximation only
+Kierstead 1988             FF ≤ 40ω            first constant factor: 40
+Gergov 1999 (SODA)         3 + ε               build an infeasible solution, then repair it with interval-graph colouring
+Buchsbaum et al. 2003      2 + ε               current best (STOC'03)
+```
+
+`ω` is the maximum weighted clique, that is, the density. MIP and exact solving can fill in the optimum for small instances, but become unusable once the scale grows — Sekiyama solved only two small configurations with CPLEX and timed out on all the rest.
+
+## Three equivalent formulations
+
+The same constraint appears in three forms across the literature, and they translate into each other line by line:
+
+**Order-based MIP.** Variables `u` (peak), `x_i` (offset), `z_ij ∈ {0,1}`, for every pair that overlaps in time:
+
+```text
+min u
+s.t.  x_i + w_i ≤ u
+      x_i + w_i ≤ x_j + z_ij · W
+      x_j + w_j ≤ x_i + (1 − z_ij) · W
+      x_i ≥ 0,  0 ≤ u ≤ W
+```
+
+`z_ij` only answers “which of this time-overlapping pair sits lower in the address space”, and `W` is a sufficiently large upper bound.
+
+**Interval-graph colouring.** Vertices are buffers, edges are lifetime overlap; each vertex needs `s_i` contiguous colours, and colour segments of adjacent vertices must not intersect. With equal lengths this is ordinary colouring, `OPT = χ = ω`.
+
+**2D bin packing.** The x axis is time and the y axis is offset: each tensor is a rectangle whose width is its lifetime and whose height is its size, and rectangles overlapping in x must not overlap in y. The solution with the smallest height is the solution with the smallest peak — Sekiyama's best-fit is a heuristic on this picture.
+
+## The bounds engineering actually uses
+
+Engineering implementations never chase that `2 + ε`; what they use in practice are lower bounds and certificates:
+
+```text
+P = max_t Σ_{i: t ∈ [b_i, ℓ_i)} c_i          peak lower bound (density)
+P ≤ H* ≤ H ≤ Σ_i align(c_i, a_max)           any heuristic solution is sandwiched in between
+H = P  ⇒  H = H*                             hitting the lower bound is the optimality certificate
+```
+
+Note that `P` uses the **aligned** capacity `c_i`: 64 B alignment makes `P` itself larger, and this is the biggest definitional gap between engineering and theory — in the papers size is a byte count, in engineering it is a multiple of 64 B.
+
+So the design goal of a real planner is not “find the optimum” but “produce a feasible solution quickly and prove as far as possible that it is already close to the lower bound”. The sort key serves exactly this:
+
+- **size descending** (BDS / TFLite greedy-by-size): place large blocks first, less fragmentation;
+- **birth ascending** (time first): good locality, naturally optimal for equal lengths;
+- **run both and take the smaller** (the two-order strategy in <I18nLink href="/planning/arena/">Certified Arena</I18nLink>).
+
+## Run it yourself
+
+The snippet below uses no libraries; it builds 200 random buffers, packs them with two first-fit orders — “time first” and “size first” — and compares the result against the peak lower bound `P`:
+
+```python
+import random
+
+def align(x, a=64):
+    return (x + a - 1) // a * a
+
+def pack(items, order):
+    placed, high = [], 0
+    for i in order:
+        s, e, w = items[i]
+        conflicts = sorted((p for p in placed if p[2] < e and s < p[3]), key=lambda p: p[0])
+        x = 0
+        for o, ow, _, _ in conflicts:
+            x = align(x)
+            if x + w <= o:
+                break
+            x = max(x, o + ow)
+        x = align(x)
+        placed.append((x, w, s, e))
+        high = max(high, x + w)
+    return high
+
+random.seed(7)
+items, t = [], 0
+for _ in range(200):
+    t += random.randint(0, 2)
+    dur = random.randint(1, 8)
+    items.append((t, t + dur, random.choice([64, 128, 256, 512])))
+
+P = max(sum(w for s, e, w in items if s <= q < e) for q in range(0, t + 9))
+by_time = pack(items, sorted(range(len(items)), key=lambda i: items[i][0]))
+by_size = pack(items, sorted(range(len(items)), key=lambda i: (items[i][2], items[i][0])))
+print(f"P={P}  time-first H={by_time} ({by_time/P:.1%})  size-first H={by_size} ({by_size/P:.1%})")
+```
+
+With this fixed seed, the output is:
+
+```text
+P=2944  time-first H=2944 (100.0%)  size-first H=3520 (119.6%)
+```
+
+Time first happens to hit the peak lower bound (good luck, not a theorem); size first costs 19.6% more. Change `random.seed` to a few other values and you will see this ratio swing back and forth — this is exactly where the “10.3% on average, 32.5% in the worst case” numbers in <I18nLink href="/planning/bench/">Benchmarks</I18nLink> come from.

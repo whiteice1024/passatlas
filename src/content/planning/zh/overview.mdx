@@ -1,0 +1,126 @@
+---
+title: Memory Planning
+subtitle: 从生命周期到地址
+summary: 每个中间张量只有两件事值得知道：多大、活多久。内存规划把这组 (size, lifetime) 装进一块地址空间，让运行时的分配退化成一次加法。本页给出问题模型、概念边界、四条求解路线，以及整个版块的地图。
+status: ready
+order: 1
+sources:
+  - label: Levental 2022 · Memory Planning for Deep Neural Networks (arXiv:2203.00448)
+    href: https://arxiv.org/abs/2203.00448
+  - label: Sekiyama et al. 2018 · Profile-guided memory optimization for DNNs (arXiv:1804.10001)
+    href: https://arxiv.org/abs/1804.10001
+  - label: LATTICE · NPU 上的调度、内存规划与流水线重构 (arXiv:2607.17422)
+    href: https://arxiv.org/abs/2607.17422
+  - label: IREE Stream dialect Transforms（refine-usage / reuse-allocations 等）
+    href: https://github.com/iree-org/iree/tree/main/compiler/src/iree/compiler/Dialect/Stream/Transforms
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## 它解决什么问题
+
+一次前向传播会创建成百上千个中间张量：卷积的输出、激活函数的输入、残差相加的临时量。它们中的大多数只活很短一段时间，但如果每个都单独 `malloc` / `free`，代价会落在两个地方：
+
+- **运行时开销**。Levental 在 2000 线程的 CPU 推理场景里测到分配/释放可达每秒 2000 万次，分配器即使做了线程缓存，仍会被锁竞争拖慢；而一批视觉模型的中间张量占运行内存的 27%–66%（resnext101_32x8d / squeezenet1_0 / mnasnet0_75）。
+- **没有分配器可用**。专用加速器与嵌入式设备往往不提供通用 `malloc`，或者只给一块固定大小的 scratchpad。地址必须在编译期就定死。
+
+内存规划的做法是把这两个问题一起消掉：**一次性分配一大块 arena，然后给每个张量算一个固定偏移 `offset`**。运行时不再有分配器，只剩一次地址加法。
+
+## 形式化：把生命周期变成地址
+
+每个参与规划的临时张量（buffer）抽成两个量：
+
+```text
+size        s_i   字节数，对齐后记 c_i = align(s_i, a_i)
+lifetime    [b_i, ℓ_i)   从创建到最后一次使用
+```
+
+规划器的输出是一组偏移 `o_i` 和 arena 容量 `H`。约束只有一条：**时间上重叠的 buffer，地址上不能重叠**。
+
+```text
+T_ij = 1  ⇔  [b_i, ℓ_i) ∩ [b_j, ℓ_j) ≠ ∅
+T_ij = 1  ⇒  o_i + c_i ≤ o_j  或  o_j + c_j ≤ o_i
+目标：最小化 H = max_i (o_i + c_i)
+```
+
+这就是经典的 **Dynamic Storage Allocation（DSA）**。它有一个简单但很有用的下界：任意时刻同时存活的字节数
+
+```text
+P = max_t  Σ_{i: t ∈ [b_i, ℓ_i)} c_i
+```
+
+任何合法规划的 `H` 都不会小于 `P`。换句话说，`P` 是「物理上必须同时存在」的字节，剩下的都是复用能做文章的空间。
+
+坏消息是：DSA 即使把每个 buffer 的大小限制为 1 或 2，仍然是强 NP-hard；把生命周期长度限制为 3，仍然 NP-hard。因此所有工程实现做的都是启发式放置，再想办法证明放得对。
+
+## 概念边界
+
+「内存规划」常和另外四件事混在一起，它们的区别在于**是否改变数值语义**以及**发生在什么时机**：
+
+| 手段 | 时机 | 机制 | 改数值语义 |
+| --- | --- | --- | --- |
+| Memory planning | 编译期 | liveness 分析 + 地址绑定 + 复用 | 否 |
+| Pooling / caching allocator | 运行期 | 预分配池，按 size 缓存空闲块 | 否 |
+| Recomputation / checkpointing | 训练期 | 丢掉中间激活，反向时重算 | 是（重算结果） |
+| Offloading / swapping | 运行期 | 把张量迁到 CPU / 远端 | 否 |
+| KV cache paging | serving 期 | 分页管理 KV cache 的物理页 | 否 |
+
+本版块只讲第一行：**在不改变任何计算结果的前提下，把张量排得更紧凑**。第二行（pool）会出现在 <I18nLink href="/planning/runtime/">Runtime Reuse</I18nLink> 里，因为真实系统的静态规划总要给运行时留一个兜底。
+
+## 规划在编译栈里的位置
+
+无论哪个框架，静态规划的流水线都可以拆成五步：
+
+```text
+计算图 / IR
+  → 调度（决定执行顺序，直接塑造生命周期形状）
+  → liveness 分析（每个 buffer 的 [birth, last]）
+  → 分配建模（区间着色 / 装箱 / 整数规划）
+  → 地址绑定（offset 写回 IR，或写进 RuntimeBundle）
+  → 运行时：一次 alloc + 若干加法
+```
+
+两个地方容易出错、也最有工程含量：
+
+1. **生命周期从哪来。** 纯静态分析只看 IR，会漏掉算子内部的临时分配。Levental 测到 efficientnet_b4 的 TorchScript IR 里只有 379 个中间值、约 50MB，但 profiling 实际捕获到 57,238 次分配、190MB——差了两个数量级。所以 Glow 用调度器 + IR pass 塑造生命周期，Sekiyama 与 Levental 选择先跑一次采样，IREE 则把生命周期显式标进 SSA 的 timepoint。
+2. **调度与规划谁先谁后。** 顺序不同会得到完全不同的峰值。LATTICE 的实测是：同一张命令 DAG 的不同合法拓扑序，逻辑峰值可以差 21.2%–81.2%。这也是 <I18nLink href="/planning/systems/">LATTICE 把规划变成调度契约</I18nLink>的原因。
+
+## 四条求解路线
+
+| 路线 | 代表 | 做法 | 代价 |
+| --- | --- | --- | --- |
+| 启发式 | Glow、TFLite / ExecuTorch、Sekiyama、Levental | 按 size 或 time 排序后 first-fit / best-fit | O(n²) 上下，无最优保证 |
+| 整数规划 | MEMO、Sekiyama 的对照实验 | MIP：最小化峰值，相交对用 0/1 变量定序 | 小实例可解，规模一大就超时 |
+| SAT / CP-SAT | nncase、<I18nLink href="/planning/bench/">本版块的基准</I18nLink> | 时间维固定区间 + `AddNoOverlap2D` | 精确，n = 500 时秒级 |
+| 约束 / 契约驱动 | LATTICE | 规划结果变成后续调度必须保持的不变量 | 需要编译器与调度器协同设计 |
+
+理论上的最优近似比已经推到了 `2 + ε`（Buchsbaum 等 2003），但常数之大连原作者都承认无法实用；工程上真正落地的还是排序 + first-fit。差别在于**排序键**：按 size 降序（大块先放，减少碎片）、按 birth 升序（时间局部性），或者两者都算一遍取更好的那个。
+
+## 关键结论速查
+
+- **峰值下界 `P` 是天花板也是证书。** 规划出的 `H` 满足 `P ≤ H* ≤ H`；一旦 `H = P`，这个解就是最优的——<I18nLink href="/planning/arena/">Certified Arena</I18nLink> 把这条性质做成了可认证的规划器。
+- **贪心的碎片成本可以量化。** 7 个 DSA 实例上 best-fit 平均多花 10.3% 的峰值，最差 32.5%；而精确解全部贴住下界，代价是慢约 750 倍（n = 500 时 2.8 s vs 3.7 ms）。
+- **静态规划买的是延迟，不是峰值。** Levental 的 MemoMalloc 把延迟平均压了 20%、最多 40%，但峰值内存与 jemalloc 相当甚至更高——因为整个 forward 期间不释放。
+- **真正的大头常常不在规划器。** 三组真实负载上，bufferize 就地折叠贡献了 64.86% / 25.93% / 28.26% 的削减，arena 复用只贡献了其中一部分；只看规划器会低估收益。
+- **越专用的硬件，分配越早。** Cerebras 每 PE 只有 48KB SRAM，没有全局 allocator，buffer 分配是 place & route 的副产品；通用 GPU 栈则倾向「编译期精确复用 + 运行时池兜底」。
+
+## 版块地图
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| <I18nLink href="/planning/dsa/">Storage Allocation</I18nLink> | DSA 有多难？近似比从 4 走到 2+ε 靠的是什么？ |
+| <I18nLink href="/planning/static/">Static Planners</I18nLink> | Glow / TFLite / Sekiyama / Levental 各自怎么在编译期算死 offset？ |
+| <I18nLink href="/planning/arena/">Certified Arena</I18nLink> | 怎么让规划结果可认证？Subview 不动点分析在证什么？ |
+| <I18nLink href="/planning/runtime/">Runtime Reuse</I18nLink> | 动态尺寸与异步执行怎么办？ringbuffer 与 death frontier 是什么？ |
+| <I18nLink href="/planning/systems/">Systems</I18nLink> | LATTICE、Cerebras、Luminal、模块切分：不同硬件上的规划形态 |
+| <I18nLink href="/planning/bench/">Benchmarks</I18nLink> | 装箱质量差多少？真实负载上能省多少？三组实验的原始数字 |
+
+## 关于本版块
+
+这个版块整理自一份内存规划研究资料：经典 DSA 论文、DNN 规划论文、各框架源码，以及本工作区自己的形式化说明、MLIR 规划器实验与基准脚本。**归属要分清**：
+
+- Chrobak–Ślusarek、Glow、Sekiyama、Levental、LATTICE、Cerebras 的内容是对应论文/系统的复述，数字都标注了出处。
+- Certified Arena 页是本工作区的形式化说明与实现，不是论文；Benchmarks 页的 `dsa_benchmark`、`memory_planning_test`、LATTICE demo 也都是本工作区的实验，其中 LATTICE demo 只是论文算法在 15 条命令合成实例上的复现，它的数字不能当作论文结论。
+- 所有实验都只统计静态显式 payload，不含后端 workspace 与分配器开销，因此不等于设备上的真实峰值。

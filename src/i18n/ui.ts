@@ -19,6 +19,7 @@ const zh = {
   'nav.about': '关于',
   'nav.mlir': 'MLIR',
   'nav.iree': 'IREE',
+  'nav.planning': '规划',
   'nav.github': 'GitHub',
 
   'footer.nav': '页脚导航',
@@ -223,6 +224,23 @@ const zh = {
   'iree.detail.next': '下一篇 →',
   'iree.detail.edit': '发现错误？在 GitHub 上编辑这一页 ↗',
 
+  'planning.metaTitle': 'Planning 版块',
+  'planning.metaDescription':
+    '内存规划：把张量生命周期变成地址——经典 DSA 理论、编译器静态规划、运行时复用与工程对比。',
+  'planning.eyebrow': 'PLANNING',
+  'planning.heading': '内存规划',
+  'planning.lead':
+    '推理图里的每个中间张量都有大小与生命周期；内存规划就是把它们装进一块地址空间——静态规划算死 offset，运行时复用按队列进度回收。这里从 Chrobak–Ślusarek 的近似比讲到 Glow、TFLite、IREE、Cerebras 的工程取舍。',
+  'planning.count': '共 {count} 篇',
+  'planning.detail.crumbs': '面包屑',
+  'planning.detail.eyebrow': 'PLANNING · {index}',
+  'planning.detail.sources': '资料来源',
+  'planning.detail.otherPages': '其它 Planning 页面',
+  'planning.detail.pager': '上一篇 / 下一篇',
+  'planning.detail.prev': '← 上一篇',
+  'planning.detail.next': '下一篇 →',
+  'planning.detail.edit': '发现错误？在 GitHub 上编辑这一页 ↗',
+
   'card.difficultyTitle': '难度：{level}',
   'card.read': '阅读 →',
   'row.difficultyTitle': '难度：{level}',
@@ -367,6 +385,7 @@ const en: Messages = {
   'nav.about': 'About',
   'nav.mlir': 'MLIR',
   'nav.iree': 'IREE',
+  'nav.planning': 'Planning',
   'nav.github': 'GitHub',
 
   'footer.nav': 'Footer navigation',
@@ -580,6 +599,23 @@ const en: Messages = {
   'iree.detail.prev': '← Previous',
   'iree.detail.next': 'Next →',
   'iree.detail.edit': 'Found a mistake? Edit this page on GitHub ↗',
+
+  'planning.metaTitle': 'Planning',
+  'planning.metaDescription':
+    'Memory planning: turning tensor lifetimes into addresses — classic DSA theory, compiler-side static planners, runtime reuse, and how real systems compare.',
+  'planning.eyebrow': 'PLANNING',
+  'planning.heading': 'Memory Planning',
+  'planning.lead':
+    'Every intermediate tensor in an inference graph has a size and a lifetime; memory planning packs them into one address space. Static planners fix offsets at compile time, runtime reuse reclaims buffers by queue progress. From the Chrobak–Ślusarek approximation chain to the trade-offs in Glow, TFLite, IREE and Cerebras.',
+  'planning.count': '{count} pages',
+  'planning.detail.crumbs': 'Breadcrumbs',
+  'planning.detail.eyebrow': 'PLANNING · {index}',
+  'planning.detail.sources': 'Sources',
+  'planning.detail.otherPages': 'Other Planning pages',
+  'planning.detail.pager': 'Previous / next page',
+  'planning.detail.prev': '← Previous',
+  'planning.detail.next': 'Next →',
+  'planning.detail.edit': 'Found a mistake? Edit this page on GitHub ↗',
 
   'card.difficultyTitle': 'Difficulty: {level}',
   'card.read': 'Read →',

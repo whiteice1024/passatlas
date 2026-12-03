@@ -1,0 +1,121 @@
+---
+title: Runtime Reuse
+subtitle: 队列进度就是回收时钟
+summary: 动态尺寸、后端 workspace 与异步执行让编译期算不准，于是把 offset 留给运行时：分配与释放绑到设备队列的时间线上，一块内存能否零同步复用，由它的 death frontier 是否被支配决定。ringbuffer 不是循环数组，而是多轴向量时钟。
+status: ready
+order: 5
+sources:
+  - label: IREE · Stream dialect Transforms（refine-usage / reuse-allocations / emplace-transients）
+    href: https://github.com/iree-org/iree/tree/main/compiler/src/iree/compiler/Dialect/Stream/Transforms
+  - label: IREE · HAL pool（reservation 与 death frontier）
+    href: https://github.com/iree-org/iree/blob/main/runtime/src/iree/hal/pool.h
+  - label: TVM Relax 2023 · 端到端编译与 storage pool 复用 (arXiv:2311.02103)
+    href: https://arxiv.org/abs/2311.02103
+updated: 2026-12-03
+---
+
+## 静态规划不够用的三个原因
+
+「计划静态化」的前提是「生命周期在编译期完全可见」。真实推理栈里这三个条件经常不成立：
+
+- **动态 shape。** batch、序列长度、bucket 划分都要到运行时才确定；静态分析只能给出符号区间，`offset` 无法算死。
+- **后端 workspace。** cuBLAS / cuDNN / 自定义 kernel 会申请编译器看不见的临时空间，它的大小依赖库版本与算法选择。
+- **异步与多流。** SSA 顺序上不重叠的两个张量，在多条 stream 上可能同时在飞；反过来，硬件按队列推进执行，编译期的「时间」与设备上的「时间」不是一回事。
+
+这三件事把运行时复用推到了前台。它的核心问题不再是「怎么装箱」，而是：**一块刚被释放的内存，什么时候可以安全地交给下一个请求者？**
+
+## 三种运行时机制
+
+| 机制 | 回收依据 | 典型实现 | 弱点 |
+| --- | --- | --- | --- |
+| Pooling / caching allocator | 显式 `free` | jemalloc、PyTorch caching allocator | 调用方必须正确配对；free 之后立刻可复用，但只对同进程有效 |
+| Queue-ordered allocation | 队列完成顺序 | `cuMemAllocAsync` / `cuMemFreeAsync` + `CUmemoryPool` | 复用要等队列推进，可能引入等待 |
+| Epoch / frontier 复用 | 多轴进度向量 | IREE `iree_hal_pool_t` | 需要维护向量时钟，实现复杂 |
+
+真正能处理多队列、多设备与分支执行的是第三种。把所有 stream / device 队列看成一个向量，每块内存在释放时记录它在每条轴上的进度，就得到一个**death frontier**；新请求能否零同步复用这块内存，取决于请求者自己的 frontier 是否已经支配释放时的 frontier。
+
+## IREE 的分工：编译期能算的算死，算不准的留给运行时
+
+IREE 没有采用「一个全局装箱器算死所有 offset」的路线，而是把规划拆进 Stream dialect 的若干 pass（`compiler/src/iree/compiler/Dialect/Stream/Transforms/`）：
+
+```text
+refine-usage          全程序分析，给每个 resource 标注 lifetime
+                      （transient / global / external）与 usage
+schedule-allocation   把隐式资源管理变成显式 stream.resource.alloca /
+                      dealloca + !stream.timepoint 链
+reuse-allocations     主路径：沿 timepoint 反向找「已经 dealloca 且
+                      size / type / affinity 相同」的资源直接复用
+emplace-transients    实验性 slot 装箱：互斥分支的分配共享一个 slot，
+                      slot 大小取成员 conservative max
+pack-constants        打包常量 backing storage
+layout-slices         对打包后的 slice 计算对齐、padding 与 offset
+```
+
+主路径 `reuse-allocations` 的安全性不靠区间估算，而靠 **SSA 支配关系 + timepoint 语义**：只有当「释放一定先于复用」在时间线上成立时，两个资源才会被合并。这比区间装箱保守，但不需要猜测生命周期边界。
+
+`emplace-transients` 更接近装箱：互斥分支（例如 `scf.if` 的两支）里的分配可以共享一个 slot。但它目前标注为实验性，只支持单 storage buffer、不含函数调用、只处理完全互斥的 liveness。
+
+真正的全局峰值优化不在这条链上：**静态尺寸进静态规划，动态尺寸把 offset 留给运行时**。这也是为什么 IREE 的 Stream 层能同时处理静态与动态 shape——它只保证「谁在什么时候活着」，不保证「地址是多少」。
+
+## HAL：queue-ordered 分配与 death frontier
+
+设计文档里的「Transient Tensor Ringbuffer」不是一个循环数组，而是 HAL 层的 queue-ordered 分配：
+
+```text
+iree_hal_device_queue_alloca()     分配绑定到设备队列的 wait/signal semaphore
+iree_hal_device_queue_dealloca()   释放同样排在队列时间线上
+```
+
+后端有两种落地方式：
+
+- **CUDA / HIP**：直接映射到 `cuMemAllocAsync` / `cuMemFreeAsync` 的设备内存池（`CUmemoryPool`）。一块内存释放后，只有该 stream 上更早的操作都执行完才可复用——硬件替我们实现了「按队列进度回收」。
+- **通用软件池**（`iree_hal_pool_t`）：自己管理一段连续地址，分配结果是 32 字节的 reservation：`{ offset, length, block_handle, slab_index }`。块管理用 TLSF 等策略，能否复用一块回收内存，取决于它的 **death frontier** 是否被请求者的 frontier 支配。
+
+frontier 是一个向量：`{ axis → value }`，每条执行轴一个进度值。释放时记录当时的向量，请求时比较自己的向量是否处处不落后（支配检查）。`acquire_reservation()` 返回五种结果：
+
+```text
+OK              回收块的 death frontier 已被支配 → 零同步复用
+OK_FRESH        从未用过的 offset 区间，无 frontier 需要检查
+OK_NEEDS_WAIT   块已给出，但上一任可能还在跑 → 队列调度器插入隐式等待
+EXHAUSTED       暂时没有可用块 → 等通知后重试（稳态流水线里很常见）
+OVER_BUDGET     请求合法但超出池预算
+```
+
+对照经典 ringbuffer，每一部分都换了个形式：
+
+| 经典 ringbuffer | IREE 的 pool |
+| --- | --- |
+| head / tail 单调递增 | frontier 在多条轴上单调递增 |
+| `tail − head < cap` 判满 | frontier 支配检查 |
+| 环绕复用 | offset 空间的切分与回收 |
+| 单生产者单消费者 | 多队列、多设备、带分支 |
+
+区别的根源是 frontier 是多轴向量：一次释放可能只推进了某一条轴，其他轴还没到，所以「能不能复用」是一个逐轴比较，而不是一个标量比较。这正是编译期静态装箱做不到的部分。
+
+## 动态 shape 与失败模式
+
+动态尺寸的 offset 要到运行时才知道，做法是把维度信息显式携带：IREE 在 dispatch 上用 `argument_dims` / `result_dims` 传递实际尺寸，Stream 层只负责生命周期，HAL 负责按实际大小分配。TVM Relax 走的是同一族思路：liveness 判定之后用 storage pool 回收复用的显存。
+
+失败模式也必须设计清楚：
+
+- `EXHAUSTED` 不是错误，稳态流水线里等一次通知再重试是常态；
+- `OVER_BUDGET` 是拒绝，说明规划出的预算不够，需要回到编译期调大上限或改 schedule；
+- `OK_NEEDS_WAIT` 把「内存安全」伪装成一次隐式等待，代价是延迟，换来的是不需要用户手动同步。
+
+## 自己跑一遍
+
+IREE 默认就会跑 Stream 规划。想把规划前后的 IR 打出来看：
+
+```bash
+iree-compile --iree-hal-target-device=local input.mlir -o out.vmfb
+
+# 打印 lifetime 标注之后的结果
+iree-compile --iree-hal-target-device=local \
+  --mlir-print-ir-after=iree-stream-refine-usage input.mlir 2> after-refine.mlir
+
+# 看某个 pass 是否在你的版本里叫这个名字
+iree-compile --iree-hal-target-device=local \
+  --mlir-print-ir-after-all input.mlir 2> all.mlir
+```
+
+dump 出来的 IR 里，`!stream.resource<transient>` 是参与复用的临时资源，`stream.resource.alloca` / `dealloca` 的 timepoint 链就是运行时 ringbuffer 看到的生命周期。pass 名随版本变动，用最后一条命令定位；相关源码在 `compiler/src/iree/compiler/Dialect/Stream/Transforms/` 与 `runtime/src/iree/hal/pool.h`，编译期与运行时两侧的接口只有 timepoint 一个约定。

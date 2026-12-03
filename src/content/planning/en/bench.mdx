@@ -1,0 +1,122 @@
+---
+title: Benchmarks
+subtitle: Packing quality, real workloads, and contracts
+summary: "Three sets of experiments: on 7 DSA instances the greedy best-fit spends 10.3% more peak memory on average and 32.5% in the worst case, while the exact solution sits on the lower bound throughout but is 750× slower; on 3 real MLIR workloads the arena planner hits the lower bound every time (H = P); in a 15-command LATTICE reproduction, deleting one reuse constraint immediately produces an ownership violation."
+status: ready
+order: 7
+sources:
+  - label: LATTICE · unified scheduling, memory planning and pipeline restructuring (arXiv:2607.17422)
+    href: https://arxiv.org/abs/2607.17422
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## Three experiments, three conventions
+
+The numbers quoted in this section come from three sets of experiments in this workspace, each answering a question at a different level:
+
+| Experiment | Subject | Question | Scale |
+| --- | --- | --- | --- |
+| DSA benchmark | 7 synthetic instances | How much worse is the packing? What does the exact solution cost? | n = 50–500 |
+| Real workloads | 3 MLIR workloads | How much is saved end to end? At which layer? | 21–37 nodes |
+| LATTICE reproduction | A synthetic DAG of 15 commands | What happens when planning and scheduling constrain each other? | 5 buffers |
+
+**State the conventions first, or the numbers will mislead.** All three experiments count only the **static explicit payload**: no backend workspace, no allocator metadata, no alignment padding, and no kernel execution, so arena capacity is not the real peak on the device. Also, the DSA benchmark uses open intervals `(ts, te)` while the planner uses closed intervals `[birth, last]`, so the two sets of numbers cannot be lined up directly.
+
+## Experiment 1: packing quality
+
+7 instances with fixed seeds 1–7; the three algorithms are interval colouring (the optimal colouring when sizes are equal), the CP-SAT exact solution (fixed intervals on the time axis + `AddNoOverlap2D`, with a 20 s cap), and an event-driven best-fit greedy. The lower bound `L` is the scan-line maximum simultaneous load, and fragmentation is defined as the actual peak minus the lower bound.
+
+| Instance | Lower bound L | CP-SAT | best-fit | best-fit gap |
+| --- | ---: | ---: | ---: | ---: |
+| uniform_n50 | 160 | 160 | 160 | 0% |
+| uniform_n200 | 576 | 576 | 576 | 0% |
+| varied_n50 | 1488 | 1488 | 1648 | 10.75% |
+| varied_n200 | 3600 | 3600 | 4240 | 17.78% |
+| varied_n500 | 5392 | 5392 | 5856 | 8.61% |
+| transformer_L8 | 1280 | 1280 | 1312 | 2.50% |
+| transformer_L16 | 1280 | 1280 | 1696 | **32.50%** |
+
+Instance sizes range from 50 to 500 buffers (`uniform_*` is equal-sized, `varied_*` mixes 5 sizes, `transformer_L*` is an 8/16-layer transformer shape); CP-SAT timings are recorded only on two representative instances:
+
+```text
+Instance        CP-SAT time     best-fit time
+uniform_n200    153.51 ms       0.72 ms
+varied_n500    2798.36 ms       3.73 ms
+```
+
+Three conclusions:
+
+- **The exact solution sits on the lower bound on every instance** (7/7, gap 0.00%). That says the scan-line lower bound is tight, and that the generator did not produce instances where the bound is unreachable — this is an observation, not a theorem.
+- **The cost of greed is real and unstable**: 10.3% more peak memory on average, 32.50% in the worst case (transformer_L16), 0% at best. A real planner must carry a “hit the lower bound” certificate as a backstop, otherwise it cannot tell how far from optimal it is.
+- **The exact solution explodes in cost**: at n = 500, CP-SAT takes 2798 ms and the greedy only 3.73 ms, about **750×**; for equal sizes at n = 200, interval colouring takes 0.1 ms and CP-SAT 153.51 ms, about **1550×**. The production path should be “heuristic + certification”, not “solver”.
+
+## Experiment 2: planning on real workloads
+
+One ExportedProgram forks into two chains: one does pure static analysis with PyTorch FX (`node.meta['val']` gives shape/dtype → bytes), the other goes `linalg-on-tensors` → `one-shot-bufferize` → the Memory Plan v1 planner. Both sides run the same aligned first-fit engine, so the difference comes from the **tensor set itself**:
+
+| Workload | FX temps / cumulative | MLIR temps / cumulative | Final arena | Total reduction |
+| --- | --- | --- | ---: | ---: |
+| sequential_chain | 14 / 606,208 B | 4 / 212,992 B | 98,304 B | **83.78%** |
+| parallel_fanout | 18 / 442,368 B | 12 / 327,680 B | 172,032 B | 61.11% |
+| mixed_pipeline | 24 / 376,832 B | 16 / 270,336 B | 81,920 B | 78.26% |
+
+Split the savings into two layers (A → B is in-place folding by bufferize, B → C is arena reuse):
+
+```text
+sequential_chain   −64.86% (A→B) + −53.85% (B→C) = −83.78%
+parallel_fanout    −25.93% (A→B) + −47.50% (B→C) = −61.11%
+mixed_pipeline     −28.26% (A→B) + −69.70% (B→C) = −78.26%
+```
+
+Three observations:
+
+- **The contribution of bufferize folding is badly underestimated.** All of sequential_chain's peak drop happens in A→B; looking only at the planner misses close to 2/3 of the savings.
+- **Some workloads have no room to compress at all.** parallel_fanout has 6 outputs alive at the same time, so the peak `P` itself is already high and bufferize's peak drop is 0; its bottleneck is parallelism, not planning quality.
+- **mixed_pipeline has the highest arena reuse** (69.70%), because its lifetime shapes are the most irregular and leave the most room for reuse.
+
+Three workloads, six combinations across both sides, all satisfy **H = P** — every one gets an optimality certificate. Certification scale and time:
+
+```text
+workload        certified_uses  windows  max_window_views  processed_facts  plan time
+sequential_chain        18           1            4                216         0.0068 s
+parallel_fanout         41           1           12               1008         0.0074 s
+mixed_pipeline          54           1           16               1760         0.1525 s
+```
+
+End to end (including export and lowering) the times are 0.1179 / 0.0691 / 1.2928 s. There is also a spec simulator that shares no code with the planner and recomputes offset by offset; its result agrees with the implementation. After the rewrite the compute op count is unchanged (`linalg.matmul` 4, `linalg.generic` 10, `arith.mulf` 8), `memref.alloc` drops from 5 to 2 (one arena + the escaping output), and 4 `memref.view` plus 1 `memref.dealloc` are added.
+
+## Experiment 3: LATTICE reproduction
+
+Algorithms 1–3 from the LATTICE paper were turned into a runnable Python translation: a synthetic DAG of 15 commands and 5 buffers, with the on-chip capacities scaled down from Table II of the paper to L1 = 768, UB = 256, L0A–L0C = 128.
+
+```text
+MPAS   logical peak 2048 → 1024 (halved)
+DLR    7 residencies (incl. history), SPILL_OUT 2 times, extra DDR traffic 4696
+       (1174 each = 150 + 2×512), physical residency peak M_res = 640 ≤ 768
+       E_reuse 5 constraints, |Λ*| = 12 (e15…e26, incl. MTE3 / MTE2 with 1174 latency each)
+       plan-level verification PASS
+CPE    Freeze 3802 → 3208 ms (−15.6%), trace only freeze→seed
+       no swap accepted, timing-level verification PASS
+diag   ignoring E_reuse immediately produces 1 ownership violation → verifier rejects
+```
+
+These numbers answer the section's core question: **why the planning result has to become a contract.** MPAS halves the logical peak by reordering; but after the reordering, the original address reuse constraints (`E_reuse`) become an invariant that must be preserved — delete them, and the “faster” schedule is immediately not executable.
+
+**Mind the scale**: this is a synthetic instance of 15 commands, and the numbers belong to this instance only. The paper's scale is 6 Da Vinci traces: 82,470 commands, 165,562 edges, 25,920 explicit allocations and 550,492 reuse constraints, where ignoring the constraints produces 36,399 violations. The paper-level result is 24/24 metrics optimal or tied-best, and against the strongest baseline peak memory −18.3%, DDR traffic −20.4%, spills −14.1%, makespan −16.3%, with CPE another −12.1% — those can only be attributed to the paper, not written up as reproduction results.
+
+## How to reproduce
+
+The scripts for the three experiments live in this workspace (`dsa_benchmark.py`, `memory_planning_test/run_comparison.py`, `lattice_demo/demo.py`) and are not published with the site. The environment is Python 3.11.15 + torch 2.8.0 + the project's vendored torch-mlir (2026-11-01), with planning window `W = 128`. To verify the DSA set yourself, <I18nLink href="/planning/dsa/">Storage Allocation</I18nLink> ends with a 20-line standalone implementation that depends on no library; to verify the certification mechanism, <I18nLink href="/planning/arena/">Certified Arena</I18nLink> gives the complete fixed-point equations.
+
+## Conclusion
+
+Together the three experiments form a complete chain of evidence:
+
+1. **The optimum is reachable**: on real workloads `H = P`, and the planner really does hit the theoretical lower bound;
+2. **Heuristics have a cost**: on pure DSA instances the greedy spends 10.3% more on average, so a certificate is needed as a backstop;
+3. **The exact solution is not for production**: 750–1550× slower, suitable only for small-instance comparison;
+4. **Planning is not everything**: bufferize folding is often worth more than packing;
+5. **Cooperation earns more**: once planning becomes a scheduling contract, LATTICE can push makespan down another 12.1%.

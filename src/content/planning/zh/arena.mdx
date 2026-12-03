@@ -1,0 +1,179 @@
+---
+title: Certified Arena
+subtitle: 可认证的静态规划
+summary: 放置只要求可行，认证要求可证。对齐版双顺序 first-fit 给出 P ≤ H* ≤ H 的夹逼界，H = P 时就是最优证书；Subview 不动点分析在有限 CFG 上证明「每次访问的字节都还活着、且没有别的东西写它」。这一页是本工作区的形式化说明，不是论文。
+status: ready
+order: 4
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## 为什么需要认证
+
+启发式放置的输出是一个「看起来能用」的 offset 表。它可能踩中三类错误：
+
+- **时间冲突漏判**：生命周期相交的两个 buffer 被放到同一段地址；
+- **越界**：最后一个 buffer 的 `offset + size` 超过 arena 容量；
+- **use 落空**：重写后的程序在某次访问时，那个地址已经被别的 buffer 覆盖。
+
+第一、二类可以在放置完后逐对检查；第三类才是真正的难点——它要求证明「对程序里每一次内存访问，被访问的 root 在那一刻仍然存活且仍被拥有」。当程序有分支、循环、Subview 与 region 时，手工论证很快失控，于是需要一个能跑在编译器里的**认证内核**。
+
+本页描述的形式化说明与实现是本工作区的产出：它定义了一个自动 MLIR planner 的输入输出、双顺序放置算法、正确性/终止性证明，以及一套 Subview 不动点分析，用来给重写后的程序发证书。
+
+## 输入模型与生命周期
+
+输入程序 `P_src` 已经 bufferize：单函数、单基本块、末尾 `return`，顶层操作按执行顺序编号 `0..T−1`。允许进入 arena 的只有满足这些条件的 root：
+
+```text
+静态 shape + identity layout，无动态分配参数
+alias 可追溯至 input / global / allocation root
+顶层操作同步执行，region 内部内存归属所在顶层操作
+root 不逃逸函数
+```
+
+对每个新 allocation 建唯一 root，`root(alias(v)) = root(v)`；遍历所有 op 与 region 的 memref operand 得到使用集合，于是
+
+```text
+b_i = allocPosition(i)
+ℓ_i = max({b_i} ∪ Uses(i))          生命周期 = 闭区间 [b_i, ℓ_i]
+I_ij = 1  ⇔  max(b_i, b_j) ≤ min(ℓ_i, ℓ_j)
+```
+
+**闭区间是有意的**：`ℓ_i = b_j` 仍然算冲突，因为同一个顶层 op 的旧输入与新输出会同时存活。只有严格 `<` 才能复用。这和 <I18nLink href="/planning/bench/">benchmark 脚本</I18nLink>里开区间的口径不同，两套数字不能直接对齐。
+
+## 对齐版双顺序 first-fit
+
+放置算法只有两个候选，各跑一遍取更小的 arena：
+
+```text
+π1 = stableSort( birth 升序,  −capacity )     时间优先
+π2 = stableSort( −capacity,   birth 升序 )    容量优先
+```
+
+`Place(order)` 的过程是一个带对齐的 first-fit：
+
+```text
+placed = ∅, high = 0
+for i in order:
+    conflicts = { j ∈ placed : I_ij = 1 }，按 offset_j 升序
+    x = 0
+    for j in conflicts:
+        x = align(x, a_i)                   每次比较前先对齐
+        if x + c_i ≤ offset_j: break        找到对齐后的最小空隙
+        x = max(x, offset_j + c_j)
+    offset_i = align(x, a_i);  high = max(high, offset_i + c_i)
+按 max_alignment 对齐 high，得到 H
+```
+
+两个候选都终止、确定且满足约束（定理 1）。代价是 `O(B² log B)`。选中的规则是较小的 `H`，平局保留时间优先。
+
+**为什么两条顺序都要跑。** 容量优先让大块先进、减少后面的空洞（BDS 的思路）；时间优先利用局部性，等长时天然最优。两者在不同负载上互有胜负，与其赌一个排序键，不如都算一遍——反正 `B` 通常只有几百到几千。
+
+## 界与最优证书
+
+```text
+P        = max_p Σ_{i: b_i ≤ p ≤ ℓ_i} c_i          活跃容量下界（密度）
+H*       = 同一约束问题的最优值
+定理 2    P ≤ H* ≤ H ≤ Σ_i align(c_i, a_max)
+推论 2.1  若 H = P，则 H = H*，该规划最优
+```
+
+这条夹逼界是整个设计的支点：**规划器不需要知道最优值是多少，只要报出 `H` 和 `P`，读者就能判断还剩多少改进空间**。`H = P` 时直接拿到最优证书；`H > P` 时差距就是启发式的代价，也是性能分析的入口。
+
+## 认证内核：Subview 不动点
+
+放置合法不代表重写后的程序语义保持。认证分两层，第一层很便宜，第二层才是核心。
+
+**第一层：独立区间审计。** 逐偏移检查对齐与 `o_i + c_i ≤ H`；再逐对检查「时间冲突 ⇒ 空间不交」。`O(B²)`，能抓住前两类错误。
+
+**第二层：Subview 不动点分析。** 把程序按窗口 `W`（默认 128 个顶层操作）切段，每个窗口内的状态用两个边际事实描述：
+
+```text
+L  MayLive(i)    窗口入口/出口时 root i 是否可能还活着
+Z  MayAbsent(i)  窗口入口时 root i 是否可能尚未出生
+```
+
+每个原 op 展开成两个事件节点：`useEvent = 2(p − q_k)`、`releaseEvent = 2(p − q_k) + 1`。`b_i < q_k` 的 root 在窗口入口播种 live，其余播种 absent；窗口内出生的 root 发 create，最后一次使用发 drop；跨窗口的 root 在下一个窗口入口重新注入。然后在这个格上求最小不动点：
+
+```text
+L_out = (L_in ∧ ¬D) ∨ (Z_in ∧ C)      create 必须写成 Z_in ∧ C
+Z_out = Z_in ∨ C
+```
+
+不动点语义是「全模型所有可行路径上 live / absent 状态的并集」（定理 3），所以它天然是保守的过近似。收敛后在每个事件上验三条性质：
+
+```text
+事件分离    S_p = L_in ∨ L_out, S_pi = 1 ⇒ R_i ∧ S_p = 0
+使用独占    每个 useEvent 的 OUT 上 MustOwned = A ∧ ¬(L ∧ R) 成立，A = L ∧ ¬Z
+常驻核对    对 pinned allocation 单独核对，确认它们全程占着 H
+```
+
+三条性质对应三种失败：**use 落空**（访问时它已经不 live）、**被覆盖**（访问时它已被别人的 release 放开）、**重复拥有**（同一段地址被两个 root 同时认领）。实现上用增量工作队列求解（定理 6），单次分析复杂度
+
+```text
+F(n, e, m) = O(n + e + m² + (n + e)·m + n·m·⌈m / w⌉)
+```
+
+其中 `n` / `e` 是窗口内 CFG 的节点数与边数，`m` 是登记的 view 数，`w` 是字宽。总成本还要加上提取 `O(T + U)`、双候选 `O(B² log B)`、审计 `O(B²)`、峰值扫描 `O(T + B)` 和窗口筛选 `O(K(B + U))`。
+
+**语义保持。** 有了认证，定理 8 给出条件性语义保持：用地址映射 `φ_i(x) = base(arena) + o_i + x` 替换原 root 之后，每个操作执行前仍存活 root 的已初始化字节内容相同——归纳不变量。定理 9 把终止、可行、认证覆盖与语义保持合成最终正确性。
+
+## 定理清单
+
+| 编号 | 内容 |
+| --- | --- |
+| 引理 1 | 单次 `Place` 保持可行性 |
+| 定理 1 | 两个候选都终止、确定，且满足时间/空间约束 |
+| 定理 2 | `P ≤ H* ≤ H ≤ Σ align(c_i, a_max)` |
+| 推论 2.1 | `H = P ⇒ H = H*` |
+| 定理 3 | 式 (14) 的最小不动点 = 所有路径状态的存在量化并集 |
+| 定理 4 | 同步迭代至多 `2n` 轮收敛 |
+| 定理 5 | 三态候选覆盖全部具体状态，`MustOwned` 等价于所有到达状态 Owned |
+| 引理 2 | 偶数事件 OUT 的活跃集恰为 `{ i : b_i ≤ p ≤ ℓ_i }` |
+| 定理 7 | 窗口认证覆盖全部 use，无跨窗缺口 |
+| 定理 8 / 9 | 条件性语义保持 / 组合正确性 |
+
+需要注意：这套形式化说明本身**未经机器证明**（没有 Coq / Lean 形式化），定理是靠纸面论证给出的；真正落地的是实现加两套独立检查。
+
+## 实测形态
+
+在三个 MLIR 负载上跑完整流水线（bufferize → 规划 → 重写 → 认证），结果形状很直观。以 `sequential_chain` 为例，重写前后：
+
+```llvm
+; bufferized：5 个独立分配（4 个临时 + 1 个逃逸输出）
+%a0 = memref.alloc() alignment = 64 : memref<49152xi8>
+%a1 = memref.alloc() alignment = 64 : memref<40960xi8>
+...
+
+; arena rewrite：1 块 arena + 4 个 view + 1 次 dealloc
+%arena = memref.alloc() alignment = 64 : memref<98304xi8>
+%v0 = memref.view %arena[%c0][]      : memref<98304xi8> to memref<49152xi8>
+%v1 = memref.view %arena[%c57344][]  : memref<98304xi8> to memref<40960xi8>
+...
+memref.dealloc %arena
+```
+
+计算 op 的数量一个不变（`linalg.matmul` 4、`linalg.generic` 10、`arith.mulf` 8），变的只有分配与 view。认证规模也随之可量化：
+
+```text
+负载              certified_uses   windows   max_window_views   processed_facts
+sequential_chain        18            1             4                 216
+parallel_fanout         41            1            12                1008
+mixed_pipeline          54            1            16                1760
+```
+
+三个负载两侧的 `H` 全部等于 `P`，即都拿到了最优证书；另有一个与规划器零共享代码的 spec 模拟器逐 offset 复算，结果与实现一致。
+
+## 适用边界
+
+这套机制不是通用内存规划器，它明确不覆盖：
+
+- **动态 shape 与动态分配参数**：只支持静态 shape + identity layout；
+- **逃逸 root**：规划对象必须不逃逸函数；
+- **异步与隐藏指针逃逸**：要求使用完整可见、顶层同步执行；
+- **region 内跨 op 的内存**：region 的内存使用归属所在顶层操作；
+- **任意 CFG 的自动规划**：自动 MLIR planner 只认证直线程序，任意 CFG 走通用 Subview 内核。
+
+类型只支持 `i1/i8/i16/i32/i64` 与 `bf16/f16/f32/f64`（标量 `i1` 按 1 B 计），对齐必须是正的 2 的幂、缺省 64 B。最后一条口径要反复强调：**静态 arena 容量不等于设备上的真实峰值**，它不含后端 workspace、分配器元数据与对齐填充。

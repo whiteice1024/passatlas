@@ -1,0 +1,179 @@
+---
+title: Certified Arena
+subtitle: Planning you can certify
+summary: "Placement only requires feasibility; certification requires provability. The aligned two-order first-fit gives the sandwich bound P ≤ H* ≤ H, and H = P is the optimality certificate. The Subview fixed-point analysis proves on a finite CFG that “the bytes of every access are still alive, and nothing else writes them”. This page is the workspace's formal description, not a paper."
+status: ready
+order: 4
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## Why certification is needed
+
+Heuristic placement produces an offset table that “looks usable”. It can fall into three classes of error:
+
+- **Missed time conflicts**: two buffers with overlapping lifetimes are placed in the same address range;
+- **Out-of-bounds**: the last buffer's `offset + size` exceeds the arena capacity;
+- **Dangling use**: in the rewritten program, at some access that address has already been overwritten by another buffer.
+
+The first two classes can be checked pairwise after placement; the third is the real difficulty — it requires proving that “for every memory access in the program, the root being accessed is still live and still owned at that moment”. Once the program has branches, loops, Subview and regions, a manual argument quickly gets out of control, so a **certification kernel** that runs inside the compiler is needed.
+
+The formal description and implementation on this page are the output of this workspace: they define the inputs and outputs of an automatic MLIR planner, the two-order placement algorithm, correctness and termination proofs, and a Subview fixed-point analysis that issues certificates for the rewritten program.
+
+## Input model and lifetimes
+
+The input program `P_src` is already bufferized: a single function, a single basic block, a trailing `return`, with top-level operations numbered `0..T−1` in execution order. Only roots that satisfy these conditions may enter the arena:
+
+```text
+static shape + identity layout, no dynamic allocation parameters
+alias traceable to an input / global / allocation root
+top-level operations run synchronously; memory inside a region belongs to its top-level op
+a root does not escape the function
+```
+
+Each new allocation gets a unique root, `root(alias(v)) = root(v)`; walking the memref operands of every op and region yields the use set, so
+
+```text
+b_i = allocPosition(i)
+ℓ_i = max({b_i} ∪ Uses(i))          lifetime = closed interval [b_i, ℓ_i]
+I_ij = 1  ⇔  max(b_i, b_j) ≤ min(ℓ_i, ℓ_j)
+```
+
+**The closed interval is deliberate**: `ℓ_i = b_j` still counts as a conflict, because the old input and the new output of the same top-level op are alive at the same time. Only a strict `<` allows reuse. This differs from the open-interval convention in the <I18nLink href="/planning/bench/">benchmark script</I18nLink>: the two sets of numbers cannot be compared directly.
+
+## Aligned two-order first-fit
+
+The placement algorithm has just two candidates; each is run once and the smaller arena is kept:
+
+```text
+π1 = stableSort( birth ascending,  −capacity )     time-first
+π2 = stableSort( −capacity,  birth ascending )     capacity-first
+```
+
+`Place(order)` is a first-fit with alignment:
+
+```text
+placed = ∅, high = 0
+for i in order:
+    conflicts = { j ∈ placed : I_ij = 1 }, sorted by offset_j ascending
+    x = 0
+    for j in conflicts:
+        x = align(x, a_i)                   align before every comparison
+        if x + c_i ≤ offset_j: break        smallest gap after alignment
+        x = max(x, offset_j + c_j)
+    offset_i = align(x, a_i);  high = max(high, offset_i + c_i)
+align high to max_alignment to obtain H
+```
+
+Both candidates terminate, are deterministic and satisfy the constraints (theorem 1). The cost is `O(B² log B)`. Selection takes the smaller `H`; a tie keeps the time-first order.
+
+**Why both orders are run.** Capacity-first admits large blocks early and reduces the holes left behind (the BDS idea); time-first exploits locality and is naturally optimal for equal sizes. The two trade wins across workloads, so rather than betting on one sort key, compute both — `B` is usually only a few hundred to a few thousand anyway.
+
+## Bounds and optimality certificates
+
+```text
+P        = max_p Σ_{i: b_i ≤ p ≤ ℓ_i} c_i          active-capacity lower bound (density)
+H*       = optimum of the same constrained problem
+Theorem 2   P ≤ H* ≤ H ≤ Σ_i align(c_i, a_max)
+Corollary 2.1  if H = P then H = H* and the plan is optimal
+```
+
+This sandwich bound is the pivot of the whole design: **the planner does not need to know the optimum; as long as it reports `H` and `P`, the reader can tell how much room for improvement remains**. When `H = P` the optimality certificate is immediate; when `H > P` the gap is the price of the heuristic and the entry point for performance analysis.
+
+## The certification kernel: Subview fixed point
+
+Legal placement does not mean the rewritten program preserves semantics. Certification has two layers: the first is cheap, the second is the core.
+
+**Layer one: independent range audit.** Check every offset's alignment and `o_i + c_i ≤ H`, then check pairwise that “time conflict ⇒ disjoint space”. `O(B²)`, catching the first two classes of error.
+
+**Layer two: Subview fixed-point analysis.** Split the program into windows `W` (128 top-level operations by default); the state inside each window is described by two marginal facts:
+
+```text
+L  MayLive(i)    whether root i may still be live at window entry/exit
+Z  MayAbsent(i)  whether root i may not yet be born at window entry
+```
+
+Every original op expands into two event nodes: `useEvent = 2(p − q_k)`, `releaseEvent = 2(p − q_k) + 1`. Roots with `b_i < q_k` are seeded live at window entry and the rest absent; a root born inside the window emits create, its last use emits drop; a root spanning windows is re-injected at the next window entry. Then the least fixed point is computed on this lattice:
+
+```text
+L_out = (L_in ∧ ¬D) ∨ (Z_in ∧ C)      create must be written as Z_in ∧ C
+Z_out = Z_in ∨ C
+```
+
+The fixed-point semantics is “the union of live / absent states over all feasible paths of the whole model” (theorem 3), so it is a conservative over-approximation by construction. After convergence, three properties are checked at every event:
+
+```text
+event separation   S_p = L_in ∨ L_out, S_pi = 1 ⇒ R_i ∧ S_p = 0
+use exclusivity    at the OUT of every useEvent, MustOwned = A ∧ ¬(L ∧ R) holds, A = L ∧ ¬Z
+pinned residency   check pinned allocations separately, confirming they hold H throughout
+```
+
+The three properties correspond to three failures: **dangling use** (it is no longer live at the access), **overwrite** (it has already been released by someone else's release), **double ownership** (the same address range is claimed by two roots at once). The implementation solves this with an incremental worklist (theorem 6); the per-analysis complexity is
+
+```text
+F(n, e, m) = O(n + e + m² + (n + e)·m + n·m·⌈m / w⌉)
+```
+
+where `n` / `e` are the node and edge counts of the CFG inside a window, `m` is the number of registered views, and `w` is the word width. Total cost adds extraction `O(T + U)`, the two candidates `O(B² log B)`, the audit `O(B²)`, the peak scan `O(T + B)` and window filtering `O(K(B + U))`.
+
+**Semantic preservation.** With certification in place, theorem 8 gives conditional semantic preservation: after replacing every root through the address map `φ_i(x) = base(arena) + o_i + x`, the initialised byte contents of the roots still live before each operation are identical — an inductive invariant. Theorem 9 combines termination, feasibility, certification coverage and semantic preservation into final correctness.
+
+## Theorem list
+
+| Number | Statement |
+| --- | --- |
+| Lemma 1 | A single `Place` preserves feasibility |
+| Theorem 1 | Both candidates terminate, are deterministic, and satisfy the time/space constraints |
+| Theorem 2 | `P ≤ H* ≤ H ≤ Σ align(c_i, a_max)` |
+| Corollary 2.1 | `H = P ⇒ H = H*` |
+| Theorem 3 | The least fixed point of equation (14) = the existentially quantified union of all path states |
+| Theorem 4 | Synchronous iteration converges in at most `2n` rounds |
+| Theorem 5 | The three-state candidate covers every concrete state; `MustOwned` is equivalent to Owned in all reachable states |
+| Lemma 2 | The live set at the OUT of an even event is exactly `{ i : b_i ≤ p ≤ ℓ_i }` |
+| Theorem 7 | Window certification covers every use, with no cross-window gap |
+| Theorem 8 / 9 | Conditional semantic preservation / compositional correctness |
+
+Note that the formal description itself is **not machine-checked** (there is no Coq / Lean formalisation); the theorems are argued on paper, and what actually ships is the implementation plus two independent checks.
+
+## Measured shape
+
+The full pipeline (bufferize → planning → rewrite → certification) was run on three MLIR workloads, and the shape of the results is easy to read. Take `sequential_chain` as an example, before and after the rewrite:
+
+```llvm
+; bufferized: 5 independent allocations (4 temporaries + 1 escaping output)
+%a0 = memref.alloc() alignment = 64 : memref<49152xi8>
+%a1 = memref.alloc() alignment = 64 : memref<40960xi8>
+...
+
+; arena rewrite: 1 arena block + 4 views + 1 dealloc
+%arena = memref.alloc() alignment = 64 : memref<98304xi8>
+%v0 = memref.view %arena[%c0][]      : memref<98304xi8> to memref<49152xi8>
+%v1 = memref.view %arena[%c57344][]  : memref<98304xi8> to memref<40960xi8>
+...
+memref.dealloc %arena
+```
+
+The number of compute ops does not change (`linalg.matmul` 4, `linalg.generic` 10, `arith.mulf` 8); only allocations and views change. The certification scale is also quantifiable:
+
+```text
+workload              certified_uses   windows   max_window_views   processed_facts
+sequential_chain        18            1             4                 216
+parallel_fanout         41            1            12                1008
+mixed_pipeline          54            1            16                1760
+```
+
+For all three workloads, `H` equals `P` on both sides — every one gets an optimality certificate. A spec simulator that shares no code with the planner recomputes every offset, and its results agree with the implementation.
+
+## Applicability boundaries
+
+The mechanism is not a general-purpose memory planner; it explicitly does not cover:
+
+- **Dynamic shapes and dynamic allocation parameters**: only static shape + identity layout is supported;
+- **Escaping roots**: planned objects must not escape the function;
+- **Asynchrony and hidden pointer escapes**: uses must be fully visible and top-level synchronous;
+- **Memory spanning ops inside a region**: memory use inside a region belongs to its enclosing top-level op;
+- **Automatic planning for arbitrary CFGs**: the automatic MLIR planner certifies straight-line programs only; arbitrary CFGs go through the general Subview kernel.
+
+Types are limited to `i1/i8/i16/i32/i64` and `bf16/f16/f32/f64` (a scalar `i1` counts as 1 B); alignment must be a positive power of 2, defaulting to 64 B. One convention bears repeating: **static arena capacity is not the real peak on the device** — it excludes backend workspace, allocator metadata and alignment padding.
