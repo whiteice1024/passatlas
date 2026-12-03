@@ -1,8 +1,10 @@
-name: Deploy to GitHub Pages
+name: Publish GitHub Pages branch
 
+# 这个分支只负责把站点发布到独立的 gh-pages 分支；
+# GitHub Pages 的 Source 设为 gh-pages 分支（Build and deployment → Deploy from a branch）。
 on:
   push:
-    branches: [main]
+    branches: [feat/iree-section]
   workflow_dispatch:
 
 # 只允许一个部署并发；排队中的部署不取消，避免半成品上线
@@ -11,13 +13,13 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
 jobs:
-  build:
-    name: Build static site
+  publish:
+    name: Build and publish gh-pages
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -50,23 +52,20 @@ jobs:
       - name: Build
         env:
           SITE_URL: ${{ vars.SITE_URL || steps.site.outputs.url }}
-          BASE_PATH: ${{ steps.site.outputs.base }}
+          BASE_PATH: ${{ vars.BASE_PATH || steps.site.outputs.base }}
           PUBLIC_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: npm run build
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: dist
-
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy
-        id: deployment
-        uses: actions/deploy-pages@v5
+      - name: Publish to gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd dist
+          touch .nojekyll
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "deploy: ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
