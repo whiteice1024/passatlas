@@ -87,4 +87,28 @@ const mlir = defineCollection({
   schema: mlirSchema,
 });
 
-export const collections = { passes, pgo, mlir };
+/**
+ * IREE 版块：运行时与编译器如何规划设备内存，
+ *   src/content/iree/zh/memory-planning.mdx → /iree/memory-planning/
+ *   src/content/iree/en/memory-planning.mdx → /en/iree/memory-planning/
+ */
+const ireeSchema = z.object({
+  /** 页面标识，如 Memory Planning */
+  title: z.string(),
+  /** 当前语言的短名，如「张量 offset 与 ringbuffer」 */
+  subtitle: z.string(),
+  /** 列表与 meta description 用的一句话 */
+  summary: z.string(),
+  status: z.enum(['ready', 'draft']).default('ready'),
+  order: z.number().default(100),
+  /** 相关源码路径（下游仓库），正文里给固定链接 */
+  source: z.string().optional(),
+  updated: z.coerce.date().optional(),
+});
+
+const iree = defineCollection({
+  loader: glob({ base: './src/content/iree', pattern: '**/*.{md,mdx}' }),
+  schema: ireeSchema,
+});
+
+export const collections = { passes, pgo, mlir, iree };

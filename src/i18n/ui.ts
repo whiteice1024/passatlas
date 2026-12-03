@@ -18,6 +18,7 @@ const zh = {
   'nav.lab': '实验室',
   'nav.about': '关于',
   'nav.mlir': 'MLIR',
+  'nav.iree': 'IREE',
   'nav.github': 'GitHub',
 
   'footer.nav': '页脚导航',
@@ -205,6 +206,23 @@ const zh = {
   'mlir.detail.next': '下一篇 →',
   'mlir.detail.edit': '发现错误？在 GitHub 上编辑这一页 ↗',
 
+  'iree.metaTitle': 'IREE 版块',
+  'iree.metaDescription':
+    'IREE 如何把张量生命周期变成内存 offset：编译期的 Stream 规划与运行时的 ringbuffer。',
+  'iree.eyebrow': 'IREE',
+  'iree.heading': '张量 offset 与 ringbuffer',
+  'iree.lead':
+    '内存规划把「时间上不重叠的张量可以共用同一段地址」变成可计算的问题。这里记录 DSA 的经典解法，以及 IREE 在编译期与运行时各做了什么。',
+  'iree.count': '共 {count} 篇',
+  'iree.detail.crumbs': '面包屑',
+  'iree.detail.eyebrow': 'IREE · {index}',
+  'iree.detail.sourcePrefix': '相关源码：',
+  'iree.detail.otherPages': '其它 IREE 页面',
+  'iree.detail.pager': '上一篇 / 下一篇',
+  'iree.detail.prev': '← 上一篇',
+  'iree.detail.next': '下一篇 →',
+  'iree.detail.edit': '发现错误？在 GitHub 上编辑这一页 ↗',
+
   'card.difficultyTitle': '难度：{level}',
   'card.read': '阅读 →',
   'row.difficultyTitle': '难度：{level}',
@@ -348,6 +366,7 @@ const en: Messages = {
   'nav.lab': 'Lab',
   'nav.about': 'About',
   'nav.mlir': 'MLIR',
+  'nav.iree': 'IREE',
   'nav.github': 'GitHub',
 
   'footer.nav': 'Footer navigation',
@@ -544,6 +563,23 @@ const en: Messages = {
   'mlir.detail.prev': '← Previous',
   'mlir.detail.next': 'Next →',
   'mlir.detail.edit': 'Found a mistake? Edit this page on GitHub ↗',
+
+  'iree.metaTitle': 'IREE',
+  'iree.metaDescription':
+    'How IREE turns tensor lifetimes into memory offsets: compile-time Stream planning and a runtime ringbuffer.',
+  'iree.eyebrow': 'IREE',
+  'iree.heading': 'Tensor offsets and the ringbuffer',
+  'iree.lead':
+    'Memory planning makes “tensors whose lifetimes do not overlap can share the same address” computable. This section records the classic DSA solutions and what IREE does at compile time and runtime.',
+  'iree.count': '{count} pages',
+  'iree.detail.crumbs': 'Breadcrumbs',
+  'iree.detail.eyebrow': 'IREE · {index}',
+  'iree.detail.sourcePrefix': 'In the IREE source:',
+  'iree.detail.otherPages': 'Other IREE pages',
+  'iree.detail.pager': 'Previous / next page',
+  'iree.detail.prev': '← Previous',
+  'iree.detail.next': 'Next →',
+  'iree.detail.edit': 'Found a mistake? Edit this page on GitHub ↗',
 
   'card.difficultyTitle': 'Difficulty: {level}',
   'card.read': 'Read →',

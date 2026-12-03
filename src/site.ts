@@ -52,6 +52,7 @@ export function siteDescription(locale: Locale): string {
 export const nav = [
   { href: '/passes/', label: { zh: '图鉴', en: 'Passes' } },
   { href: '/mlir/', label: { zh: 'MLIR', en: 'MLIR' } },
+  { href: '/iree/', label: { zh: 'IREE', en: 'IREE' } },
   { href: '/ir/', label: { zh: '实验室', en: 'Lab' } },
   { href: '/about/', label: { zh: '关于', en: 'About' } },
 ] as const;

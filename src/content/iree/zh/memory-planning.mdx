@@ -1,0 +1,100 @@
+---
+title: IREE Memory Planning
+subtitle: 张量 offset 与 ringbuffer
+summary: 内存规划把张量生命周期变成地址空间上的装箱：时间不重叠的张量共用同一段 offset。IREE 在编译期用 Stream pass 做精确复用，在运行时用 queue-ordered 分配和 death frontier 池保证复用安全。
+status: ready
+order: 1
+updated: 2026-12-03
+---
+
+## 它解决什么问题
+
+推理图里有成百上千个中间张量。每个张量有大小 `s`（字节）和一个生命周期区间 `[r, d)`（第一次使用到最后一次使用）。传统做法是每个张量一次 `malloc/free`；内存规划器则一次性分配一大块，再给每个张量算一个固定偏移 `offset`，运行时的分配退化成一次加法。
+
+约束只有一条：
+
+- 生命周期**相交**的张量，地址区间必须错开；
+- 生命周期**不相交**的张量，可以落在同一段 offset 上。
+
+目标是最小化峰值内存。这就是经典的 **Dynamic Storage Allocation（DSA）**，即便所有张量大小只有 1 和 2 两种，判定版本也是 NP-complete。它在文献里有三种等价写法：
+
+```text
+判定版        Garey & Johnson [SR5]：给定容量 D，问是否存在合法 offset 分配
+order-based MIP  min u,  s.t.  x_i + s_i <= u
+                 相交对 (i, j):  x_i + s_i <= x_j + z_ij * W
+                                 x_j + s_j <= x_i + (1 - z_ij) * W
+加权区间着色   把张量画成区间图：顶点 = 张量，边 = 生命周期相交，
+               顶点权重 = 大小；求最小总颜色数（颜色段连续）
+```
+
+MIP 里那个 0/1 变量 `z_ij` 只是在回答「相交的这对谁在地址空间更靠下」；加权区间着色里同一个事实表现为「相邻顶点颜色段不相交」。两边可以逐字互译，所以近似比结论通用。
+
+## 经典解法
+
+**Chrobak–Ślusarek 1988** 给出了第一个常数近似框架，后世都在它的线上改进：
+
+1. 把所有大小上取整到 2 的幂（损失 ≤ 2×）；
+2. 按大小**降序**处理，每个张量放到**最低可行 offset**（即 BDS：Buddy-Decreasing-Size）；
+3. 分析时做**克隆归约**：把大小为 `s` 的张量拆成 `s` 个同样的单位块，于是 DSA 的放置精确等价于区间图上的 First-Fit 着色。降序保证这 `s` 个单位块被连续地染在最低位。
+
+由这条归约，区间图着色的性能比直接变成 DSA 的近似比：等长生命周期时 BDS 紧界为 4；一般情形该文只证了下界 4，常数上界留作猜想，后来由 Kierstead 证实，Gergov 改进到 3+ε，Buchsbaum 等人改进到当前最优的 2+ε。
+
+工程实现走的是同一族启发式，但会按场景改写：
+
+- **TFLite**（Pisarchyk & Lee 2020）的 greedy-by-size：按大小降序，在生命周期相交的已放置张量之间找最小空隙；
+- **Sekiyama 等人 2018** 的 profile-guided 方案：先跑一次采样拿到全部生命周期，再把内存复用看成二维装箱（x = 时间，y = offset），用 O(n²) 的 best-fit 启发式放置——每次选最低的候选偏移线，放能放下的、生命周期最长的张量；它同时给出 MIP 精确公式作为小实例对照。论文报告内存最多降低 49.5%、训练/推理最多加速 4×。
+
+## IREE 的编译期规划
+
+IREE 没有采用「一个全局装箱器算死所有 offset」的路线。它把规划拆进 Stream dialect 的若干 pass：
+
+```text
+refine-usage       给每个 resource 标注 lifetime（transient / global / external）
+reuse-allocations  沿 SSA timepoint 时间线，精确复用已释放的同尺寸资源
+emplace-transients 实验性 slot 装箱：互斥分支的分配共享一个 slot，slot 大小取 max
+layout-slices      对打包后的 slice 计算对齐、padding 与 offset
+```
+
+`reuse-allocations` 是主路径：它不需要估算区间，而是沿 timepoint 图反向找到「已经 dealloca 且尺寸/类型/affinity 相同」的资源直接复用，复用安全性由 SSA 支配关系保证。`emplace-transients` 更接近装箱，但目前标注为实验性、只支持单 storage buffer 与不含函数调用的场景。
+
+真正的全局峰值优化并不在这里：**静态尺寸**可以进静态规划，**动态尺寸**则把 offset 留给运行时。
+
+## 运行时的 ringbuffer
+
+设计文档里的「Transient Tensor Ringbuffer」不是一个循环数组，而是 HAL 层的 **queue-ordered 分配**：
+
+```text
+iree_hal_device_queue_alloca()    分配绑定到设备队列的 wait/signal semaphore
+iree_hal_device_queue_dealloca()  释放同样排在队列时间线上
+```
+
+后端有两种落地方式：
+
+- **CUDA / HIP**：直接映射到 `cuMemAllocAsync` / `cuMemFreeAsync` 的设备内存池（`CUmemoryPool`）。一块内存被释放后，只有该 stream 上更早的操作都执行完才可复用——硬件替我们实现了「按队列进度回收」。
+- **通用软件池**（`iree_hal_pool_t`）：自己管理一段连续地址，分配结果是 32 字节的 reservation（`offset`、`length`、`block_handle`、`slab_index`），块管理用 TLSF 等策略。能否复用一块回收内存，取决于它的 **death frontier** 是否被请求者的 frontier 支配——frontier 是多条 semaphore 时间轴上的向量，`{axis → value}`。
+
+`acquire_reservation()` 返回五种结果：
+
+```text
+OK              回收块的 death frontier 已被支配 → 零同步复用
+OK_FRESH        从未用过的 offset 区间，无 frontier 需检查
+OK_NEEDS_WAIT   块已给你，但上一任可能还在跑 → 队列调度器插入隐式等待
+EXHAUSTED       暂时没有可用块 → 等通知后重试（稳态流水线里很常见）
+OVER_BUDGET     请求合法但超出池预算
+```
+
+和经典 ringbuffer 对照：head/tail 单调递增变成了 frontier 单调递增，「`tail - head < cap`」变成了「frontier 支配检查」，环绕复用变成了 offset 空间的切分回收。区别在于 frontier 是多轴向量，所以能处理多队列、多设备、带分支的异步执行——这正是编译期静态装箱做不到的。
+
+## 自己跑一遍
+
+`iree-compile` 默认就会跑 Stream 规划。想把规划前后的 IR 打出来看：
+
+```bash
+iree-compile --iree-hal-target-device=local input.mlir -o out.vmfb
+
+# 打印 lifetime 标注之后的结果
+iree-compile --iree-hal-target-device=local \
+  --mlir-print-ir-after=iree-stream-refine-usage input.mlir 2> after-refine.mlir
+```
+
+dump 出来的 IR 里，`!stream.resource<transient>` 是参与复用的临时资源，`stream.resource.alloca` / `dealloca` 的 timepoint 链就是运行时 ringbuffer 看到的生命周期。若你所用版本的 pass 名不同，用 `--mlir-print-ir-after-all` 找到对应的 stream pass 再看。相关源码在 `iree-org/iree` 仓库的 `compiler/src/iree/compiler/Dialect/Stream/Transforms/` 与 `runtime/src/iree/hal/pool.h`。
