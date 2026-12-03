@@ -363,15 +363,17 @@ const languageLinks = locales.map((value) => ({
 
   @media (max-width: 480px) {
     .site-head__inner {
-      gap: 4px;
+      gap: 2px;
     }
 
     .lang__globe {
       display: none;
     }
 
-    .brand__text strong {
-      font-size: 17px;
+    /* 六个导航项在 390px 下必须整体放下，否则整页出现横向滚动；
+       品牌文字让位给 logo 本身，链接仍靠 aria-label 保持可访问名 */
+    .brand__text {
+      display: none;
     }
 
     .nav {
@@ -379,8 +381,12 @@ const languageLinks = locales.map((value) => ({
     }
 
     .nav a {
-      padding-inline: 4px;
+      padding-inline: 3px;
       font-size: 12.5px;
+    }
+
+    .lang summary {
+      padding-inline: 5px;
     }
   }
 </style>
