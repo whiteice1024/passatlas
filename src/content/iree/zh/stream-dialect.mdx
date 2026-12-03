@@ -1,0 +1,219 @@
+---
+title: IREE Stream
+subtitle: 异步执行与资源生命周期
+summary: Stream 把 value-semantic tensor 变成带 lifetime 的 resource，用 timepoint 表达执行顺序，并把 dispatch、拷贝和分配调度成 stream.cmd.* 命令。
+status: ready
+order: 4
+source: compiler/src/iree/compiler/Dialect/Stream/IR/StreamOps.td
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## 它解决什么问题
+
+Flow 结束时，程序还是同步的 value semantics：`flow.dispatch` 接收 tensor、返回 tensor，但没人说明「这次执行什么时候完成」「buffer 活多久」「多个 dispatch 能不能并发」。
+
+Stream 的职责就是回答这些问题：
+
+- 把 tensor 变成 **带 lifetime 的 resource**。
+- 用 **timepoint** 表达「某个时间点之前的工作已经完成」。
+- 把 dispatch、拷贝、填充、分配调度成可执行的命令。
+- 在保持语义的前提下尽量复用内存、合并执行、消除拷贝。
+
+一句话：**Flow 决定「算什么、怎么切」，Stream 决定「什么时候算、资源活多久」。**
+
+## 三个子层
+
+Stream 内部不是一步到位，而是分三层下降：
+
+```text
+flow.* / tensor ops
+        │  ConvertToStream
+        ▼
+stream.tensor.*      ← 仍然是 tensor 语义，但已带 resource 雏形
+        │  EncodeTensors / MaterializeEncodings
+        ▼
+stream.async.*       ← resource + timepoint，异步执行
+        │  ScheduleExecution / ScheduleAllocation
+        ▼
+stream.cmd.*         ← 具体命令：dispatch / copy / fill / execute
+```
+
+| 层 | 关注点 | 典型 op |
+|---|---|---|
+| `stream.tensor.*` | tensor 语义、编码、常量 | `stream.tensor.import` / `export` / `constant` / `dispatch` |
+| `stream.async.*` | 异步资源、拷贝、并发 | `stream.async.dispatch` / `copy` / `transfer` / `execute` |
+| `stream.cmd.*` | 命令录制与提交 | `stream.cmd.dispatch` / `copy` / `fill` / `execute` |
+
+`flow.dispatch` 会在这一层被改写成 `stream.async.dispatch`，最终再变成 `stream.cmd.dispatch`。
+
+## 类型
+
+### `!stream.resource<lifetime>`
+
+Stream 的核心值类型。`lifetime` 决定分配策略和复用规则：
+
+| lifetime | 含义 |
+|---|---|
+| `*` | 尚未分析/未知 |
+| `external` | 外部管理，通常是程序入参/返回值 |
+| `staging` | 上传/下载用的暂存 buffer |
+| `transient` | 跨 stream 的短生命周期值，最常见 |
+| `variable` | 跨 stream 的长生命周期值 |
+| `constant` | 整个程序周期内不可变 |
+
+进入 Stream 后，权重常量通常是 `!stream.resource<constant>`；中间结果多为 `transient`。
+
+### !stream.timepoint
+
+表示执行时间线上的一个点：当它 resolve 时，之前所有相关工作（包括传递依赖）都已完成。
+
+```text
+timepoint A ──► timepoint B
+当 B 完成时，A 也一定完成
+```
+
+timepoint 是 Stream 做异步调度的基础：op 可以带 `await(%tp)`，执行后返回新的 timepoint。
+
+### !stream.channel
+
+集合通信中的一个参与者，语义与 `flow.channel` 对应，但位于 Stream 层。
+
+## 关键 op
+
+**资源**
+
+| Op | 作用 |
+|---|---|
+| `stream.resource.alloc` | 分配一个 resource |
+| `stream.resource.alloca` | 作用域内分配，返回 resource + timepoint |
+| `stream.resource.dealloca` | 释放 alloca 的资源 |
+| `stream.resource.size` / `pack` / `constants` / `subview` | 查询大小、打包、常量池、子视图 |
+
+**异步执行**
+
+| Op | 作用 |
+|---|---|
+| `stream.async.dispatch` | 异步调用 executable，返回 resource |
+| `stream.async.copy` / `fill` / `splat` / `clone` / `slice` / `update` | 异步数据操作 |
+| `stream.async.transfer` | 跨 affinity 传输资源 |
+| `stream.async.execute` | 把一组异步 op 包成一个执行 region |
+| `stream.async.concurrent` | 表达可并发的异步工作 |
+
+**命令**
+
+| Op | 作用 |
+|---|---|
+| `stream.cmd.dispatch` | 录制一次 dispatch |
+| `stream.cmd.copy` / `fill` / `collective` | 录制拷贝、填充、集合通信 |
+| `stream.cmd.execute` | 一个命令 region，执行后产生 timepoint |
+| `stream.cmd.func` / `call` | streamable 命令函数 |
+
+## 真实 IR
+
+### 异步 dispatch
+
+来自 `Dialect/Stream/IR/test/async_ops.mlir`：
+
+```text
+%0 = stream.async.dispatch @executable::@dispatch[%c1, %c2, %c3]
+    (%arg0[%c0 to %arg1 for %arg1], %c4)
+    : (!stream.resource<*>{%arg1}, index) -> %arg0{%arg1}
+```
+
+- `[%c1, %c2, %c3]` 是 workload。
+- `%arg0[%c0 to %arg1 for %arg1]` 描述 resource 的子范围：offset、end、length。
+- result 写成 `-> %arg0{%arg1}`，表示复用输入 buffer（tied）。
+- 注意此时还没有 `timepoint` 参数；执行顺序在后续调度中显式化。
+
+### 命令 dispatch
+
+同一个 dispatch 降到 cmd 层后（`Dialect/Stream/IR/test/cmd_ops.mlir`）：
+
+```text
+stream.cmd.execute with(%arg4 as %arg6: !stream.resource<transient>{%arg1},
+                        %arg5 as %arg7: !stream.resource<external>{%arg3}) {
+  stream.cmd.dispatch {@executable::@dispatch0, @executable::@dispatch1}[%c1, %c2, %c3]
+      (%c4, %c5 : index, index) {
+    ro %arg6[%c0 for %c128] : !stream.resource<transient>{%arg1},
+    wo %arg7[%c0 for %c128] : !stream.resource<external>{%arg3}
+  }
+} => !stream.timepoint
+```
+
+- `stream.cmd.execute` 包住一组命令，返回一个 timepoint。
+- `ro` / `wo` 显式标注每个 resource 的访问模式。
+- 这里已经能看到 offset + length，方便 HAL 直接映射到 buffer binding。
+
+### 资源分配
+
+```text
+%0 = stream.resource.alloc uninitialized : !stream.resource<*>{%arg0}
+```
+
+`resource.alloc` 只返回 resource；`resource.alloca` 还会返回 timepoint，用于表达「什么时候可以安全释放」。
+
+## 生命周期与内存规划
+
+Stream 是 IREE 做内存复用的主战场：
+
+- `RefineUsagePass` 把未知 lifetime 收紧成 `external` / `staging` / `transient` / `variable` / `constant`。
+- `ScheduleAllocationPass` 在 cmd 层插入具体分配。
+- `ReuseAllocationsPass` 在不延长生命周期前提下复用 transient 分配。
+- `LayoutSlicesPass` 把 subview 的 offset/length 算术显式化，方便后续把多个 binding 合并到同一块存储。
+- `EmplaceTransientsPass` / `PackConstantsPass` 处理外部提供的 transient 存储和常量打包。
+
+编译期的地址复用与运行时 ringbuffer 的完整链路，见 <I18nLink href="/iree/memory-planning/">Memory Planning</I18nLink>。
+
+## Pass 流水线
+
+`iree-stream-transformation-pipeline` 依次跑四个阶段：
+
+| 阶段 | 关键 pass | 作用 |
+|---|---|---|
+| Tensor | `ConvertToStreamPass`、`VerifyLoweringToTensorsPass` | 输入 dialect → `stream.tensor.*` |
+| Async | `SpecializeEncodingsPass`、`EncodeHostTensorsPass`、`MaterializeCopyOnWritePass`、`RefineUsagePass` | tensor → `stream.async.*`，确定 lifetime |
+| Cmd | `ScheduleExecutionPass`、`ScheduleAllocationPass`、`AutomaticReferenceCountingPass` | async → `stream.cmd.*`，插入分配/释放 |
+| Optimization | `ReuseAllocationsPass`、`ElideTimepointsPass`、`FuseDispatchBindingsPass` | 复用内存、删除冗余 timepoint、合并 binding |
+
+常用子 pipeline：
+
+```bash
+iree-opt --iree-stream-tensor-transformation-pipeline input.mlir
+iree-opt --iree-stream-async-transformation-pipeline input.mlir
+iree-opt --iree-stream-cmd-transformation-pipeline input.mlir
+iree-opt --iree-stream-transformation-pipeline input.mlir
+```
+
+## 与 Flow / Dispatch 的衔接
+
+| Flow 层 | Stream 层 |
+|---|---|
+| `flow.dispatch` | `stream.async.dispatch` → `stream.cmd.dispatch` |
+| `flow.executable` | `stream.executable`，内部仍是 executable module |
+| `tensor` | `!stream.resource<lifetime>` |
+| `flow.tensor.constant` / `util.global` | `!stream.resource<constant>` |
+| affinity 属性 | `stream.async.transfer` / `stream.cmd.execute` 的放置 |
+
+Flow 的四个抽象层见 <I18nLink href="/iree/flow-dialect/">IREE Flow Dialect</I18nLink> 和 <I18nLink href="/iree/dispatch-mechanism/">IREE Dispatch</I18nLink>。
+
+## 读 IR 的检查点
+
+1. **resource lifetime**：是 `*` 还是已经 refine 成 `transient` / `constant`？
+2. **timepoint**：哪些 op 带 `await`？`cmd.execute` 返回后被谁消费？
+3. **子范围**：`%res[offset to end for length]` 是否与 dispatch 的实际访问一致？
+4. **访问模式**：`ro` / `wo` / `rw` 是否匹配 kernel 的读写行为？
+5. **分配复用**：同一个 lifetime 的 resource 是否被 `ReuseAllocationsPass` 合并？
+
+## 源码位置
+
+```text
+compiler/src/iree/compiler/Dialect/Stream/IR/StreamDialect.td
+compiler/src/iree/compiler/Dialect/Stream/IR/StreamTypes.td
+compiler/src/iree/compiler/Dialect/Stream/IR/StreamOps.td
+compiler/src/iree/compiler/Dialect/Stream/Transforms/Passes.cpp
+compiler/src/iree/compiler/Dialect/Stream/Transforms/RefineUsage.cpp
+compiler/src/iree/compiler/Dialect/Stream/Transforms/ScheduleAllocation.cpp
+compiler/src/iree/compiler/Dialect/Stream/Transforms/ReuseAllocations.cpp
+```

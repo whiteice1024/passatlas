@@ -208,11 +208,11 @@ const zh = {
 
   'iree.metaTitle': 'IREE 版块',
   'iree.metaDescription':
-    'IREE 如何把张量生命周期变成内存 offset：编译期的 Stream 规划与运行时的 ringbuffer。',
+    'IREE 编译器 IR 与运行时机制：Flow 的分区、Dispatch 的下发，以及 Stream 的内存规划。',
   'iree.eyebrow': 'IREE',
-  'iree.heading': '张量 offset 与 ringbuffer',
+  'iree.heading': '编译器 IR 与运行时',
   'iree.lead':
-    '内存规划把「时间上不重叠的张量可以共用同一段地址」变成可计算的问题。这里记录 DSA 的经典解法，以及 IREE 在编译期与运行时各做了什么。',
+    '从 Flow 的分区与 executable 抽象，到 Dispatch 的 kernel launch，再到 Stream 的地址复用与运行时 ringbuffer：这里记录 IREE 的关键机制与源码位置。',
   'iree.count': '共 {count} 篇',
   'iree.detail.crumbs': '面包屑',
   'iree.detail.eyebrow': 'IREE · {index}',
@@ -566,11 +566,11 @@ const en: Messages = {
 
   'iree.metaTitle': 'IREE',
   'iree.metaDescription':
-    'How IREE turns tensor lifetimes into memory offsets: compile-time Stream planning and a runtime ringbuffer.',
+    'IREE compiler IR and runtime mechanics: Flow partitioning, dispatch launches, and Stream memory planning.',
   'iree.eyebrow': 'IREE',
-  'iree.heading': 'Tensor offsets and the ringbuffer',
+  'iree.heading': 'Compiler IR and runtime',
   'iree.lead':
-    'Memory planning makes “tensors whose lifetimes do not overlap can share the same address” computable. This section records the classic DSA solutions and what IREE does at compile time and runtime.',
+    'From Flow partitioning and executable abstraction to dispatch launches, Stream address reuse, and the runtime ringbuffer: notes on IREE’s key mechanisms and source locations.',
   'iree.count': '{count} pages',
   'iree.detail.crumbs': 'Breadcrumbs',
   'iree.detail.eyebrow': 'IREE · {index}',

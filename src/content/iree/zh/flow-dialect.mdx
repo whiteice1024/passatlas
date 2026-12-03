@@ -1,0 +1,185 @@
+---
+title: IREE Flow Dialect
+subtitle: 数据流、分区与 executable 抽象
+summary: Flow 把 tensor 程序拆成宿主数据流与设备计算：先圈出可融合的 dispatch region，再 outline 成 executable，宿主只留下 flow.dispatch 调用。
+status: ready
+order: 2
+source: compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## 它解决什么问题
+
+一个 tensor 程序进入 IREE 后，最终要拆成两半：宿主侧的数据流与控制流，以及可以独立编译、下发到设备的 dense compute。Flow dialect 就是这两半之间的边界层。
+
+它以 value-semantic tensor 和 SSA use-def 为中心，先把「兼容」的 op 圈成一个 **dispatch region**，再把 region outline 成 **executable**，宿主侧只保留对 executable 的调用。所谓兼容，指的是 workload 形状相近、可以按同一种 SPMD 模型并行调度。
+
+先澄清一个常见误解：**IREE 没有独立的 `dispatch` dialect**。所有 dispatch 相关 op 都在 `flow` 命名空间里（`flow.dispatch.*`）；dispatch I/O 占位类型在 `iree_tensor_ext`；codegen 配置属性在 `iree_codegen`。`DispatchCreation` 是流水线阶段和源码目录，不是 dialect。2019、2020、2021、2026 四个时间点的 `Dialect/` 目录里都没有 `Dispatch`。
+
+## 在流水线里的位置
+
+```text
+Input → ABI → Preprocessing → GlobalOptimization
+      → DispatchCreation → Flow → Stream → HAL → VM
+```
+
+| 阶段 | 主要工作 | 产物 |
+|---|---|---|
+| DispatchCreation | 融合、形成 dispatch region | `flow.dispatch.region` → `flow.dispatch.workgroups` |
+| Flow | outline、IPO、常量外提、去重 | `flow.executable` + `flow.executable.export` + 宿主侧 `flow.dispatch` |
+| Stream | 异步调度、生命周期、资源化 | `!stream.resource<lifetime>` + `!stream.timepoint` |
+| HAL | 设备、缓冲区、命令缓冲 | `hal.*` |
+
+注意：**Flow 阶段本身不做 fusion**。融合和 region 形成已经移到 DispatchCreation；Flow 从 outline 开始。
+
+## 类型与属性
+
+| 名称 | 归属 | 用途 |
+|---|---|---|
+| `tensor` / `index` | builtin | 宿主侧数据与动态维度 |
+| `!flow.channel` | Flow | collective 通信中的一个参与者 |
+| `#flow.parameter.named<...>` | Flow | 引用外部 parameter archive 中的命名参数 |
+| `!iree_tensor_ext.dispatch.tensor<...>` | TensorExt | dispatch body 内的 I/O 占位符 |
+| `#iree_codegen.translation_info<...>` | IREECodegen | 驱动 dispatch entry point 的 lowering |
+| `#iree_codegen.lowering_config<...>` | IREECodegen | 驱动 dispatch region 内单个 op 的 tiling |
+
+Flow 自己不再定义 dispatch tensor 类型：`FlowTypes.cpp` 里 `addTypes<DispatchTensorType>()` 已经被注释掉，旧类型迁到了 TensorExt。
+
+## Op 家族
+
+当前 `FlowOps.td` 定义了 41 个 op，可以按职责分成五组。
+
+**分区与 dispatch**
+
+| Op | 作用 |
+|---|---|
+| `flow.dispatch.region` | 轻量融合组，隐式捕获，后续转成 workgroups |
+| `flow.dispatch.workgroups` | 3D grid 的 device dispatch，带 body 与 count region |
+| `flow.dispatch.workgroup.id` / `count` / `size` | 查询当前 workgroup 的下标、总数、大小 |
+| `flow.dispatch.tie_shape` | 把运行时动态维度绑到 dispatch I/O 参数 |
+| `flow.return` | 从 `dispatch.region` 返回结果 |
+
+**Executable 与宿主调用**
+
+| Op | 作用 |
+|---|---|
+| `flow.executable` | 符号表 + 内嵌 `builtin.module`，装载 kernel 代码 |
+| `flow.executable.export` | 对外入口，可带 workgroup count region |
+| `flow.dispatch` | outline 之后宿主侧的调用点 |
+| `flow.func` / `flow.call` | streamable 外部宿主函数声明/调用 |
+
+**宿主侧 tensor 操作**
+
+`flow.tensor.constant`、`dynamic_constant`、`tie_shape`、`reshape`、`bitcast`、`load` / `store`（单元素）、`alloca`、`empty`、`splat`、`clone`、`encode`、`barrier`、`transfer`、`slice`、`update`、`trace`。
+
+**参数与集合通信**
+
+`flow.parameter.load` / `write`；`flow.channel.default` / `split` / `rank` / `count`；`flow.collective.all_gather` / `all_reduce` / `all_to_all` / `reduce_scatter` / `send_recv`。
+
+## 四个核心 op
+
+### flow.dispatch.region
+
+融合组的容器。body 可以隐式捕获外层值，甚至可以有 CFG；第二个 region 是 `workgroup_count`，输入 workload，输出 XYZ 三个 count。
+
+```text
+%c1 = arith.constant 1 : index
+%0 = flow.dispatch.region[%arg0, %arg1] -> (tensor<?x?xf32>{%arg0, %arg1}) {
+  %1 = tensor.empty(%arg0, %arg1) : tensor<?x?xf32>
+  flow.return %1 : tensor<?x?xf32>
+} count(%arg2 : index, %arg3 : index) -> (index, index, index) {
+  flow.return %arg2, %arg3, %c1 : index, index, index
+}
+```
+
+### flow.dispatch.workgroups
+
+设备侧的 grid dispatch。`[...]` 是 workload，`(...)` 是宿主侧参数，类型签名描述对外 value semantics，body 参数则是 `!iree_tensor_ext.dispatch.tensor` 占位符。
+
+```text
+%0 = flow.dispatch.workgroups[%x, %y](%arg0)
+    : (tensor<8x4xf32>) -> tensor<4x8xf32> = (
+      %arg: !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>>,
+      %ret: !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+    ) {
+  %v = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]
+      : !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>> -> tensor<8x4xf32>
+  iree_tensor_ext.dispatch.tensor.store %v, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]
+      : tensor<4x8xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+  flow.return
+}
+```
+
+### flow.executable 与 flow.executable.export
+
+outline 之后，kernel 代码被搬进 executable 的 inner module；export 是对外别名，负责把 workload 映射成 workgroup count。
+
+```text
+flow.executable @ex0 {
+  flow.executable.export @dispatch_fn
+  builtin.module {
+    util.func public @dispatch_fn(%cst : index, %arg0 : tensor<4xf32>) -> tensor<4xf32> {
+      util.return %arg0 : tensor<4xf32>
+    }
+  }
+}
+```
+
+### flow.dispatch
+
+宿主侧调用点。它只描述「调用哪个 export、传什么 workload 和参数」，不再包含 body。
+
+```text
+%0 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0)
+    : (index, tensor<4xf32>) -> tensor<4xf32>
+```
+
+带 tied result 时，类型签名里直接写参数的 SSA 值：
+
+```text
+%0, %1 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0, %arg1)
+    : (index, tensor<4xf32>, tensor<8xf32>) -> (%arg0, %arg1)
+```
+
+四个 op 的逐层拆解和真实 IR 走查，见 <I18nLink href="/iree/dispatch-mechanism/">IREE Dispatch</I18nLink>。
+
+## ABI 规则
+
+1. **body 参数个数** = arguments + 未 tied 的 results。
+2. **tied result** 复用对应 argument 的 block arg，不再新增；语义是原地复用 buffer。
+3. **动态维度**通过 `argument_dims` / `result_dims` 显式传递，IR 里写成 `tensor<?x?xf32>{%d0, %d1}`。
+4. **workload** 当前默认取所有 `index` 类型 operand；它只用于计算 count，不是 body 的数据参数。
+5. **workgroup id/count/size 必须符号化**，不能写死；同一 dispatch 可能为多个 target 特化。
+6. **workgroups 是 `IsolatedFromAbove`**，不能像 `dispatch.region` 那样隐式捕获外层值。
+
+## 与权重常量分离的接口
+
+如果关心编译期权重常量分离，Flow 有两个直接相关点：
+
+- `OutlineConstantsPass` 在 Flow 的 fixed-point IPO 里运行，把 `flow.tensor.constant` 外提为 module 级 `util.global`。这是「IR 常量 → 全局资源」的转换点，也是挂接 module splitting / 外部常量文件导出的自然层次。
+- `flow.parameter.load` / `write` 提供 parameter archive 的读写路径，可以作为权重外置的另一条通道。
+
+进入 Stream 后，常量会变成 `!stream.resource<constant>`，真正的分配与绑定留给 HAL；异步执行与生命周期细节见 <I18nLink href="/iree/stream-dialect/">IREE Stream</I18nLink>。
+
+## 自己跑一遍
+
+```bash
+# 只跑到 dispatch 形成
+iree-compile --compile-to=dispatch-creation model.mlir
+
+# 只跑到 Flow outline
+iree-compile --compile-to=flow model.mlir
+
+# 单独跑 Flow 的 transformation pipeline
+iree-opt --iree-flow-transformation-pipeline input.mlir
+```
+
+源码入口：
+
+```text
+compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td
+compiler/src/iree/compiler/Dialect/Flow/Transforms/Passes.cpp
+compiler/src/iree/compiler/Dialect/Flow/Transforms/OutlineDispatchRegions.cpp
+```

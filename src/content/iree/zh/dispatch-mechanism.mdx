@@ -1,0 +1,304 @@
+---
+title: IREE Dispatch
+subtitle: 从融合组到 kernel launch
+summary: 一次 dispatch 要经过 region、workgroups、executable/export、flow.dispatch 四个抽象层；workload 在 Flow 层只捕获不求解，workgroup count 留给后端。
+status: ready
+order: 3
+source: compiler/src/iree/compiler/DispatchCreation/Passes.cpp
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## 它解决什么问题
+
+在 IREE 里，一次 **dispatch** 就是一次设备端的并行执行，可以粗略理解成一次 kernel launch。它不是一种 dialect，而是 `flow` dialect 里的一组抽象：
+
+- 哪些 op 融合在一起？
+- 这个计算在设备上怎么划分成 workgroup？
+- kernel 代码怎么抽出去、宿主怎么调用？
+- workgroup 数量怎么算？
+
+这四个问题对应四个 IR 层级，下面逐层拆开。
+
+## 四次变身
+
+```text
+linalg / tensor ops
+        │
+        │  FormDispatchRegions
+        ▼
+flow.dispatch.region          ← 融合组，隐式捕获，宿主侧
+        │
+        │  ConvertDispatchRegionsToWorkgroups
+        ▼
+flow.dispatch.workgroups      ← 设备 grid + 显式 ABI，IsolatedFromAbove
+        │
+        │  OutlineDispatchRegions
+        ▼
+flow.executable               ← 符号化的代码模块
+  + flow.executable.export    ← 入口 + workgroup count region
+  + flow.dispatch             ← 宿主侧调用点
+```
+
+| 层级 | 核心问题 | 关键特征 |
+|---|---|---|
+| `flow.dispatch.region` | 哪些 op 融合？ | body 隐式捕获，轻量，可含控制流 |
+| `flow.dispatch.workgroups` | 设备上怎么并行？ | 3D grid、workload、body ABI、tile load/store |
+| `flow.executable.export` | 入口和 count 怎么算？ | 符号、workgroup_count region |
+| `flow.dispatch` | 宿主怎么调用？ | 引用 `@exe::@export`，只描述参数与 workload |
+
+## 逐层看真实 IR
+
+### 融合组：flow.dispatch.region
+
+```text
+%c1 = arith.constant 1 : index
+%0 = flow.dispatch.region[%arg0, %arg1] -> (tensor<?x?xf32>{%arg0, %arg1}) {
+  %1 = tensor.empty(%arg0, %arg1) : tensor<?x?xf32>
+  flow.return %1 : tensor<?x?xf32>
+} count(%arg2 : index, %arg3 : index) -> (index, index, index) {
+  flow.return %arg2, %arg3, %c1 : index, index, index
+}
+```
+
+- `[...]` 是 workload。
+- `-> (type{%dims})` 是结果类型与动态维度。
+- body 可以直接引用外层值（隐式捕获），也可以有 CFG。
+- `count(...)` 是 workgroup count region，输入 workload，输出 XYZ。
+
+这一层只负责「把要融合的 op 圈起来」，还没有设备 ABI。
+
+### 设备 grid：flow.dispatch.workgroups
+
+```text
+%0 = flow.dispatch.workgroups[%x, %y](%arg0)
+    : (tensor<8x4xf32>) -> tensor<4x8xf32> = (
+      %arg: !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>>,
+      %ret: !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+    ) {
+  %v = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]
+      : !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>> -> tensor<8x4xf32>
+  iree_tensor_ext.dispatch.tensor.store %v, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]
+      : tensor<4x8xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+  flow.return
+}
+```
+
+| 部分 | 内容 |
+|---|---|
+| workload | `[%x, %y]`，仅用于 count region / 后端 |
+| 参数 | `(%arg0)`，宿主侧真实 tensor |
+| 类型签名 | 描述对外 value semantics |
+| body | 每个参数/结果对应一个 `dispatch.tensor` block arg |
+
+body 的硬规则：
+
+1. 参数是 **dispatch.tensor 占位符**，不是普通 tensor。
+2. 输入用 `iree_tensor_ext.dispatch.tensor.load` 做 tile/slice 读，输出用 `...store` 写。
+3. 多个 workgroup 写同一输出区域是 **未定义行为**；读重叠区域没问题。
+4. body 里的 `flow.return` 不带返回值。
+5. 必须用 `flow.dispatch.workgroup.id` / `count` / `size` 查询并行信息。
+6. `workgroups` 是 `IsolatedFromAbove`，不能隐式捕获。
+
+### 抽出去的代码：executable 与 export
+
+```text
+flow.executable @ex0 {
+  flow.executable.export @dispatch_fn
+  builtin.module {
+    util.func public @dispatch_fn(%cst : index, %arg0 : tensor<4xf32>) -> tensor<4xf32> {
+      util.return %arg0 : tensor<4xf32>
+    }
+  }
+}
+```
+
+- `flow.executable` 是符号表，body 里是 export + inner module。
+- 真正的 kernel 代码在 inner module 的函数里。
+- 多个 export 可以指向同一个内部函数。
+- export 可以带自己的 count region：
+
+```text
+flow.executable private @ex0 {
+  flow.executable.export public @dispatch workgroups(%arg0: index, %arg1: index)
+      -> (index, index, index) {
+    flow.return %arg0, %arg1, %arg0 : index, index, index
+  }
+}
+```
+
+### 宿主调用：flow.dispatch
+
+```text
+%0 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0)
+    : (index, tensor<4xf32>) -> tensor<4xf32>
+```
+
+- `@ex0::@dispatch_fn` 引用 export。
+- `[%cst]` 是 workload，`(%cst, %arg0)` 是参数。
+- 可以一次引用多个入口：`flow.dispatch {@ex0::@dispatch_a, @ex0::@dispatch_b}(%arg0)`。
+- tied result 直接写成参数 SSA 值：
+
+```text
+%0, %1 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0, %arg1)
+    : (index, tensor<4xf32>, tensor<8xf32>) -> (%arg0, %arg1)
+```
+
+## 一个最小走查
+
+以 `staticShapeDispatch` 为例（`outline_dispatch_regions.mlir`）。
+
+**outline 前**
+
+```text
+util.func public @staticShapeDispatch(%arg0 : tensor<8x4xf32>) -> tensor<4x8xf32> {
+  %x = arith.constant 100 : index
+  %y = arith.constant 50 : index
+  %0 = flow.dispatch.workgroups[%x, %y](%arg0)
+      : (tensor<8x4xf32>) -> tensor<4x8xf32> = (
+        %arg: !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>>,
+        %ret: !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+      ) {
+    %arg_value = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]
+        : !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>> -> tensor<8x4xf32>
+    %ret_value = "test.sink"(%arg_value) : (tensor<8x4xf32>) -> (tensor<4x8xf32>)
+    iree_tensor_ext.dispatch.tensor.store %ret_value, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]
+        : tensor<4x8xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+    flow.return
+  }
+  util.return %0 : tensor<4x8xf32>
+}
+```
+
+**outline 后**
+
+```text
+flow.executable private @staticShapeDispatch_dispatch_0 {
+  flow.executable.export public @staticShapeDispatch_dispatch_0
+  builtin.module {
+    func.func @staticShapeDispatch_dispatch_0(
+        %arg: !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>>,
+        %ret: !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>) {
+      %arg_value = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]
+          : !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>> -> tensor<8x4xf32>
+      %ret_value = "test.sink"(%arg_value) : (tensor<8x4xf32>) -> (tensor<4x8xf32>)
+      iree_tensor_ext.dispatch.tensor.store %ret_value, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]
+          : tensor<4x8xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+      return
+    }
+  }
+}
+
+util.func public @staticShapeDispatch(%arg0 : tensor<8x4xf32>) -> tensor<4x8xf32> {
+  %x = arith.constant 100 : index
+  %y = arith.constant 50 : index
+  %0 = flow.dispatch @staticShapeDispatch_dispatch_0::@staticShapeDispatch_dispatch_0[%x, %y](%arg0)
+      : (tensor<8x4xf32>) -> tensor<4x8xf32>
+  util.return %0 : tensor<4x8xf32>
+}
+```
+
+变化只有三件事：body 被搬进 executable；workgroups 被替换成 `flow.dispatch`；workload 被带到调用点上。
+
+## workload 与 workgroup count
+
+Flow 层还不知道目标设备，所以 count **不能**在这里求值。链路分三步：
+
+| 步骤 | 发生位置 | 做什么 |
+|---|---|---|
+| 1 | DispatchCreation | 捕获 workload（默认是所有 `index` operand） |
+| 2 | workgroups / export | 保存 `workgroup_count` region |
+| 3 | 后端 codegen | 把占位 op 解析成实际 count 计算 |
+
+默认占位 op：
+
+- `iree_tensor_ext.dispatch.workgroup_count_from_slice`：用 dispatch body 的程序切片推导 workgroup 数。
+- `iree_tensor_ext.dispatch.workgroup_count_split_reduction_modifier`：split reduction 时修正。
+- `iree_tensor_ext.dispatch.workload.ordinal`：关联 workload 下标。
+
+一个 matmul 的概念例子：
+
+```text
+workload = (M, N, K)
+count.x = ceil(M / tileM)
+count.y = ceil(N / tileN)
+count.z = 1（或 split-K 的份数）
+```
+
+tile 大小由后端决定，Flow IR 里只会看到 workload 和 count region。
+
+并行信息的对应关系：
+
+| Flow op | CUDA | SPIR-V |
+|---|---|---|
+| `flow.dispatch.workgroup.id` | `blockIdx` | `WorkgroupId` |
+| `flow.dispatch.workgroup.count` | `gridDim` | `NumWorkgroups` |
+| `flow.dispatch.workgroup.size` | `blockDim` | `WorkgroupSize` |
+
+## Pass 链
+
+**DispatchCreation**
+
+| Pass | 作用 |
+|---|---|
+| `FusionPreprocessingPass` | 为融合做预处理 |
+| `ElementwiseOpFusionPass` 等 | 元素级、reshape、pad 等融合 |
+| `FormDispatchRegionsPass` | 形成 `flow.dispatch.region` |
+| `ConvertDispatchRegionsToWorkgroupsPass` | region → workgroups |
+| `ConvertTensorToFlowPass` | tensor 操作转 flow.tensor |
+| `MaterializeDefaultWorkgroupCountRegionPass` | 填 count region |
+| `BitcastUnsupportedElementTypesPass` | 处理不支持的 element type |
+
+**Flow**
+
+| Pass | 作用 |
+|---|---|
+| `OutlineDispatchExternsPass` | 外部 dispatch → executable |
+| `OutlineDispatchRegionsPass` | workgroups → executable + `flow.dispatch` |
+| `AnnotateDispatchesPass` | 打标注，便于 profiling |
+| `DeduplicateExecutablesPass` | 合并等价 executable |
+| `OutlineConstantsPass` | tensor constant → `util.global` |
+
+## 读 IR 的五步检查法
+
+1. **数 dispatch**：有几个 `flow.dispatch` / `flow.dispatch.workgroups`？
+2. **看 workload**：`[...]` 里是什么？是否覆盖了所有 index 参数？
+3. **看 count region**：`count(...)` 或 export 的 `workgroups(...)` 返回什么？
+4. **看 body ABI**：block arg 是不是 `dispatch.tensor`？有没有 tied result？
+5. **看 executable**：inner module 的函数签名与 export 是否一致？有没有重复 executable？
+
+```bash
+# 只跑到 dispatch 形成
+iree-opt --iree-dispatch-creation-pipeline input.mlir
+
+# 只跑 Flow outline
+iree-opt --iree-flow-transformation-pipeline input.mlir
+
+# 导出 dispatch 依赖图
+iree-compile --iree-flow-dump-dispatch-graph \
+             --iree-flow-dump-dispatch-graph-output-file=dispatch.dot model.mlir
+```
+
+## 常见误区
+
+- **不要找 `dispatch` dialect**：只有 `flow.dispatch.*`；`DispatchCreation` 是阶段。
+- **两种 load/store 不要混**：`flow.tensor.load/store` 是宿主侧单元素；`dispatch.tensor.load/store` 是 kernel 内 tile/slice。
+- **body 参数不是普通 tensor**：是 `!iree_tensor_ext.dispatch.tensor`。
+- **workgroup id/size 不能写死**：会为多个 target 特化。
+- **`flow.dispatch` 不是 workgroups**：前者是 outline 后的宿主调用，后者是 outline 前的设备计算。
+- **`flow.return` 没返回值是正常的**：workgroups body 的结果通过 store 写出。
+- **`flow.dispatch.entry` 是旧名**：2020 年的写法，现在叫 `flow.executable.export`。
+- **注释可能过期**：`MaterializeDefaultWorkgroupCountRegion.cpp` 里写的 `flow.dispatch.workgroups_count_from_body_slice` 并不存在，实际用的是 TensorExt 的 `dispatch.workgroup_count_from_slice`。
+
+## 源码位置
+
+```text
+compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td
+compiler/src/iree/compiler/Dialect/Flow/Transforms/OutlineDispatchRegions.cpp
+compiler/src/iree/compiler/DispatchCreation/Passes.cpp
+compiler/src/iree/compiler/DispatchCreation/ConvertDispatchRegionsToWorkgroups.cpp
+compiler/src/iree/compiler/Dialect/TensorExt/IR/TensorExtOps.td
+```
+
+Flow dialect 的类型、op 家族和 ABI 速查，见 <I18nLink href="/iree/flow-dialect/">IREE Flow Dialect</I18nLink>。

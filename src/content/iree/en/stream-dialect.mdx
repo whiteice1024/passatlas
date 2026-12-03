@@ -1,0 +1,219 @@
+---
+title: IREE Stream
+subtitle: Async execution and resource lifetimes
+summary: Stream turns value-semantic tensors into resources with lifetimes, uses timepoints to express ordering, and schedules dispatches, copies, and allocations as stream.cmd.* commands.
+status: ready
+order: 4
+source: compiler/src/iree/compiler/Dialect/Stream/IR/StreamOps.td
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## What problem does it solve
+
+At the end of Flow the program is still synchronous value semantics: `flow.dispatch` takes tensors and returns tensors, but nothing says when execution completes, how long a buffer lives, or which dispatches may run concurrently.
+
+Stream answers those questions:
+
+- Turn tensors into **resources with lifetimes**.
+- Use **timepoints** to express "all work before this point has completed".
+- Schedule dispatches, copies, fills, and allocations into executable commands.
+- Reuse memory, merge execution, and eliminate copies without changing semantics.
+
+In one sentence: **Flow decides what to compute and how to partition it; Stream decides when it runs and how long resources live.**
+
+## Three sub-layers
+
+Stream lowers in three stages:
+
+```text
+flow.* / tensor ops
+        │  ConvertToStream
+        ▼
+stream.tensor.*      ← still tensor semantics, with resource shape
+        │  EncodeTensors / MaterializeEncodings
+        ▼
+stream.async.*       ← resources + timepoints, async execution
+        │  ScheduleExecution / ScheduleAllocation
+        ▼
+stream.cmd.*         ← concrete commands: dispatch / copy / fill / execute
+```
+
+| Layer | Focus | Typical ops |
+|---|---|---|
+| `stream.tensor.*` | Tensor semantics, encodings, constants | `stream.tensor.import` / `export` / `constant` / `dispatch` |
+| `stream.async.*` | Async resources, copies, concurrency | `stream.async.dispatch` / `copy` / `transfer` / `execute` |
+| `stream.cmd.*` | Command recording and submission | `stream.cmd.dispatch` / `copy` / `fill` / `execute` |
+
+`flow.dispatch` is rewritten into `stream.async.dispatch`, then into `stream.cmd.dispatch`.
+
+## Types
+
+### `!stream.resource<lifetime>`
+
+The core Stream value type. The lifetime drives allocation and reuse:
+
+| Lifetime | Meaning |
+|---|---|
+| `*` | Not yet analysed / unknown |
+| `external` | Externally managed, usually program arguments or results |
+| `staging` | Staging buffer for uploads/downloads |
+| `transient` | Short-lived value across streams; the most common case |
+| `variable` | Long-lived value across streams |
+| `constant` | Immutable for the duration of the program |
+
+After entering Stream, weight constants are usually `!stream.resource<constant>`; intermediates are usually `transient`.
+
+### !stream.timepoint
+
+A point on the execution timeline. When it resolves, all prior work (including transitive dependencies) has completed.
+
+```text
+timepoint A ──► timepoint B
+When B completes, A must have completed too.
+```
+
+Timepoints are the basis of async scheduling: an op may take `await(%tp)` and produce a new timepoint.
+
+### !stream.channel
+
+One participant in a collective, corresponding to `flow.channel` but at the Stream layer.
+
+## Key ops
+
+**Resources**
+
+| Op | Purpose |
+|---|---|
+| `stream.resource.alloc` | Allocate a resource |
+| `stream.resource.alloca` | Scoped allocation returning a resource plus a timepoint |
+| `stream.resource.dealloca` | Release an alloca resource |
+| `stream.resource.size` / `pack` / `constants` / `subview` | Size queries, packing, constant pools, subviews |
+
+**Async execution**
+
+| Op | Purpose |
+|---|---|
+| `stream.async.dispatch` | Asynchronously call an executable, returning a resource |
+| `stream.async.copy` / `fill` / `splat` / `clone` / `slice` / `update` | Async data operations |
+| `stream.async.transfer` | Transfer a resource across affinities |
+| `stream.async.execute` | Group async ops into an execution region |
+| `stream.async.concurrent` | Express concurrent async work |
+
+**Commands**
+
+| Op | Purpose |
+|---|---|
+| `stream.cmd.dispatch` | Record a dispatch |
+| `stream.cmd.copy` / `fill` / `collective` | Record copies, fills, collectives |
+| `stream.cmd.execute` | A command region that produces a timepoint |
+| `stream.cmd.func` / `call` | Streamable command functions |
+
+## Real IR
+
+### Async dispatch
+
+From `Dialect/Stream/IR/test/async_ops.mlir`:
+
+```text
+%0 = stream.async.dispatch @executable::@dispatch[%c1, %c2, %c3]
+    (%arg0[%c0 to %arg1 for %arg1], %c4)
+    : (!stream.resource<*>{%arg1}, index) -> %arg0{%arg1}
+```
+
+- `[%c1, %c2, %c3]` is the workload.
+- `%arg0[%c0 to %arg1 for %arg1]` describes the resource subrange: offset, end, and length.
+- The result `-> %arg0{%arg1}` reuses the input buffer (tied).
+- There is no timepoint argument yet; ordering is made explicit during scheduling.
+
+### Command dispatch
+
+After lowering to the cmd layer (`Dialect/Stream/IR/test/cmd_ops.mlir`):
+
+```text
+stream.cmd.execute with(%arg4 as %arg6: !stream.resource<transient>{%arg1},
+                        %arg5 as %arg7: !stream.resource<external>{%arg3}) {
+  stream.cmd.dispatch {@executable::@dispatch0, @executable::@dispatch1}[%c1, %c2, %c3]
+      (%c4, %c5 : index, index) {
+    ro %arg6[%c0 for %c128] : !stream.resource<transient>{%arg1},
+    wo %arg7[%c0 for %c128] : !stream.resource<external>{%arg3}
+  }
+} => !stream.timepoint
+```
+
+- `stream.cmd.execute` wraps a group of commands and returns a timepoint.
+- `ro` / `wo` explicitly mark each resource access mode.
+- Offsets and lengths are visible, so HAL can map them directly to buffer bindings.
+
+### Resource allocation
+
+```text
+%0 = stream.resource.alloc uninitialized : !stream.resource<*>{%arg0}
+```
+
+`resource.alloc` returns only the resource; `resource.alloca` also returns a timepoint that expresses when it is safe to release.
+
+## Lifetimes and memory planning
+
+Stream is where IREE does most of its memory reuse:
+
+- `RefineUsagePass` narrows unknown lifetimes into `external` / `staging` / `transient` / `variable` / `constant`.
+- `ScheduleAllocationPass` inserts concrete allocations at the cmd layer.
+- `ReuseAllocationsPass` reuses transient allocations without extending lifetimes.
+- `LayoutSlicesPass` makes subview offset/length arithmetic explicit so bindings can be merged into one allocation.
+- `EmplaceTransientsPass` / `PackConstantsPass` handle externally provided transient storage and constant packing.
+
+For the full compile-time address-reuse and runtime ringbuffer story, see <I18nLink href="/iree/memory-planning/">Memory Planning</I18nLink>.
+
+## Pass pipeline
+
+`iree-stream-transformation-pipeline` runs four stages:
+
+| Stage | Key passes | Purpose |
+|---|---|---|
+| Tensor | `ConvertToStreamPass`, `VerifyLoweringToTensorsPass` | Input dialects → `stream.tensor.*` |
+| Async | `SpecializeEncodingsPass`, `EncodeHostTensorsPass`, `MaterializeCopyOnWritePass`, `RefineUsagePass` | Tensors → `stream.async.*`, assign lifetimes |
+| Cmd | `ScheduleExecutionPass`, `ScheduleAllocationPass`, `AutomaticReferenceCountingPass` | Async → `stream.cmd.*`, insert allocation/release |
+| Optimization | `ReuseAllocationsPass`, `ElideTimepointsPass`, `FuseDispatchBindingsPass` | Reuse memory, remove redundant timepoints, merge bindings |
+
+Useful sub-pipelines:
+
+```bash
+iree-opt --iree-stream-tensor-transformation-pipeline input.mlir
+iree-opt --iree-stream-async-transformation-pipeline input.mlir
+iree-opt --iree-stream-cmd-transformation-pipeline input.mlir
+iree-opt --iree-stream-transformation-pipeline input.mlir
+```
+
+## How it connects to Flow and Dispatch
+
+| Flow layer | Stream layer |
+|---|---|
+| `flow.dispatch` | `stream.async.dispatch` → `stream.cmd.dispatch` |
+| `flow.executable` | `stream.executable`, still wrapping an executable module |
+| `tensor` | `!stream.resource<lifetime>` |
+| `flow.tensor.constant` / `util.global` | `!stream.resource<constant>` |
+| Affinity attributes | Placement of `stream.async.transfer` / `stream.cmd.execute` |
+
+For the four Flow abstraction layers, see <I18nLink href="/iree/flow-dialect/">IREE Flow Dialect</I18nLink> and <I18nLink href="/iree/dispatch-mechanism/">IREE Dispatch</I18nLink>.
+
+## IR reading checklist
+
+1. **Resource lifetime**: still `*`, or refined to `transient` / `constant`?
+2. **Timepoints**: which ops take `await`? Who consumes the timepoint returned by `cmd.execute`?
+3. **Subranges**: does `%res[offset to end for length]` match the dispatch's actual access?
+4. **Access modes**: do `ro` / `wo` / `rw` match the kernel's behaviour?
+5. **Allocation reuse**: are resources with the same lifetime merged by `ReuseAllocationsPass`?
+
+## Source locations
+
+```text
+compiler/src/iree/compiler/Dialect/Stream/IR/StreamDialect.td
+compiler/src/iree/compiler/Dialect/Stream/IR/StreamTypes.td
+compiler/src/iree/compiler/Dialect/Stream/IR/StreamOps.td
+compiler/src/iree/compiler/Dialect/Stream/Transforms/Passes.cpp
+compiler/src/iree/compiler/Dialect/Stream/Transforms/RefineUsage.cpp
+compiler/src/iree/compiler/Dialect/Stream/Transforms/ScheduleAllocation.cpp
+compiler/src/iree/compiler/Dialect/Stream/Transforms/ReuseAllocations.cpp
+```

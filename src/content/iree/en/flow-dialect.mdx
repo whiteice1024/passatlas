@@ -1,0 +1,185 @@
+---
+title: IREE Flow Dialect
+subtitle: Data flow, partitioning, and executables
+summary: Flow splits a tensor program into host data flow and device compute. It forms dispatch regions, outlines them into executables, and leaves only flow.dispatch calls on the host.
+status: ready
+order: 2
+source: compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## What problem does it solve
+
+When a tensor program enters IREE it must eventually be split in two: host-side data flow and control flow, and dense compute that can be compiled and launched on a device. The Flow dialect is the boundary layer between them.
+
+It works on value-semantic tensors and SSA use-def. It groups "compatible" ops into a **dispatch region**, outlines that region into an **executable**, and leaves only calls to the executable on the host. Compatible means the ops have similar workload shapes and can be scheduled with the same SPMD model.
+
+One common misconception: **IREE has no separate `dispatch` dialect**. All dispatch-related ops live in the `flow` namespace (`flow.dispatch.*`), the dispatch I/O placeholder type lives in `iree_tensor_ext`, and codegen configuration lives in `iree_codegen`. `DispatchCreation` is a pipeline phase and source directory, not a dialect. The `Dialect/` folder has no `Dispatch` entry in 2019, 2020, 2021, or 2026.
+
+## Where it sits in the pipeline
+
+```text
+Input → ABI → Preprocessing → GlobalOptimization
+      → DispatchCreation → Flow → Stream → HAL → VM
+```
+
+| Phase | Main work | Output |
+|---|---|---|
+| DispatchCreation | Fusion and dispatch region formation | `flow.dispatch.region` → `flow.dispatch.workgroups` |
+| Flow | Outline, IPO, constant outlining, dedup | `flow.executable` + `flow.executable.export` + host-side `flow.dispatch` |
+| Stream | Async scheduling, lifetimes, resources | `!stream.resource<lifetime>` + `!stream.timepoint` |
+| HAL | Devices, buffers, command buffers | `hal.*` |
+
+Note: the **Flow phase does not do fusion**. Fusion and region formation moved to DispatchCreation; Flow starts at outlining.
+
+## Types and attributes
+
+| Name | Owner | Purpose |
+|---|---|---|
+| `tensor` / `index` | builtin | Host-side data and dynamic dimensions |
+| `!flow.channel` | Flow | One participant in a collective |
+| `#flow.parameter.named<...>` | Flow | Named parameter from an external parameter archive |
+| `!iree_tensor_ext.dispatch.tensor<...>` | TensorExt | I/O placeholder inside a dispatch body |
+| `#iree_codegen.translation_info<...>` | IREECodegen | Drives dispatch entry-point lowering |
+| `#iree_codegen.lowering_config<...>` | IREECodegen | Drives tiling of one op inside a dispatch region |
+
+Flow no longer defines the dispatch tensor type: `addTypes<DispatchTensorType>()` is commented out in `FlowTypes.cpp`; the old type moved to TensorExt.
+
+## Op families
+
+`FlowOps.td` currently defines 41 ops. They fall into five groups.
+
+**Partitioning and dispatch**
+
+| Op | Purpose |
+|---|---|
+| `flow.dispatch.region` | Lightweight fusion group with implicit capture |
+| `flow.dispatch.workgroups` | 3D-grid device dispatch with body and count region |
+| `flow.dispatch.workgroup.id` / `count` / `size` | Query the current workgroup index, total, and size |
+| `flow.dispatch.tie_shape` | Tie runtime dynamic dimensions to dispatch I/O |
+| `flow.return` | Return results from a `dispatch.region` |
+
+**Executables and host calls**
+
+| Op | Purpose |
+|---|---|
+| `flow.executable` | Symbol table plus inner `builtin.module` holding kernel code |
+| `flow.executable.export` | External entry point, optionally with a workgroup count region |
+| `flow.dispatch` | Host-side call site after outlining |
+| `flow.func` / `flow.call` | Streamable external host function declaration and call |
+
+**Host-side tensor ops**
+
+`flow.tensor.constant`, `dynamic_constant`, `tie_shape`, `reshape`, `bitcast`, `load` / `store` (single element), `alloca`, `empty`, `splat`, `clone`, `encode`, `barrier`, `transfer`, `slice`, `update`, `trace`.
+
+**Parameters and collectives**
+
+`flow.parameter.load` / `write`; `flow.channel.default` / `split` / `rank` / `count`; `flow.collective.all_gather` / `all_reduce` / `all_to_all` / `reduce_scatter` / `send_recv`.
+
+## The four core ops
+
+### flow.dispatch.region
+
+A fusion-group container. Its body can implicitly capture outer values and may contain control flow. The second region is `workgroup_count`: it takes the workload and returns the XYZ counts.
+
+```text
+%c1 = arith.constant 1 : index
+%0 = flow.dispatch.region[%arg0, %arg1] -> (tensor<?x?xf32>{%arg0, %arg1}) {
+  %1 = tensor.empty(%arg0, %arg1) : tensor<?x?xf32>
+  flow.return %1 : tensor<?x?xf32>
+} count(%arg2 : index, %arg3 : index) -> (index, index, index) {
+  flow.return %arg2, %arg3, %c1 : index, index, index
+}
+```
+
+### flow.dispatch.workgroups
+
+The device-side grid dispatch. `[...]` is the workload, `(...)` are host-side arguments, the type signature describes external value semantics, and the body arguments are `!iree_tensor_ext.dispatch.tensor` placeholders.
+
+```text
+%0 = flow.dispatch.workgroups[%x, %y](%arg0)
+    : (tensor<8x4xf32>) -> tensor<4x8xf32> = (
+      %arg: !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>>,
+      %ret: !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+    ) {
+  %v = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]
+      : !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>> -> tensor<8x4xf32>
+  iree_tensor_ext.dispatch.tensor.store %v, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]
+      : tensor<4x8xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+  flow.return
+}
+```
+
+### flow.executable and flow.executable.export
+
+After outlining, kernel code moves into the executable's inner module. The export is the external alias and maps the workload to a workgroup count.
+
+```text
+flow.executable @ex0 {
+  flow.executable.export @dispatch_fn
+  builtin.module {
+    util.func public @dispatch_fn(%cst : index, %arg0 : tensor<4xf32>) -> tensor<4xf32> {
+      util.return %arg0 : tensor<4xf32>
+    }
+  }
+}
+```
+
+### flow.dispatch
+
+The host-side call site. It only says which export to call with which workload and arguments; it has no body.
+
+```text
+%0 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0)
+    : (index, tensor<4xf32>) -> tensor<4xf32>
+```
+
+With a tied result, the type signature uses the argument's SSA value:
+
+```text
+%0, %1 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0, %arg1)
+    : (index, tensor<4xf32>, tensor<8xf32>) -> (%arg0, %arg1)
+```
+
+For a layer-by-layer walkthrough with real IR, see <I18nLink href="/iree/dispatch-mechanism/">IREE Dispatch</I18nLink>.
+
+## ABI rules
+
+1. **Body argument count** = arguments + untied results.
+2. **A tied result** reuses the corresponding argument's block argument; semantically it is an in-place buffer reuse.
+3. **Dynamic dimensions** travel explicitly as `argument_dims` / `result_dims`, printed as `tensor<?x?xf32>{%d0, %d1}`.
+4. **The workload** currently defaults to every `index`-typed operand. It is only used to compute the count, not passed as body data.
+5. **Workgroup id/count/size must stay symbolic**; the same dispatch may be specialized for multiple targets.
+6. **Workgroups is `IsolatedFromAbove`**, so unlike `dispatch.region` it cannot implicitly capture outer values.
+
+## Hooking into weight-constant separation
+
+If you care about compile-time separation of weight constants, Flow has two relevant points:
+
+- `OutlineConstantsPass` runs inside Flow's fixed-point IPO and lifts `flow.tensor.constant` into module-level `util.global`. This is the "IR constant → global resource" boundary and the natural place to hook module splitting or external constant-file export.
+- `flow.parameter.load` / `write` provide the parameter-archive path, another channel for externalising weights.
+
+After entering Stream, constants become `!stream.resource<constant>`; actual allocation and binding happen in HAL. For async execution and lifetime details, see <I18nLink href="/iree/stream-dialect/">IREE Stream</I18nLink>.
+
+## Run it yourself
+
+```bash
+# Stop after dispatch formation
+iree-compile --compile-to=dispatch-creation model.mlir
+
+# Stop after Flow outlining
+iree-compile --compile-to=flow model.mlir
+
+# Run only the Flow transformation pipeline
+iree-opt --iree-flow-transformation-pipeline input.mlir
+```
+
+Source entry points:
+
+```text
+compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td
+compiler/src/iree/compiler/Dialect/Flow/Transforms/Passes.cpp
+compiler/src/iree/compiler/Dialect/Flow/Transforms/OutlineDispatchRegions.cpp
+```

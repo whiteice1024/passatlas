@@ -1,0 +1,304 @@
+---
+title: IREE Dispatch
+subtitle: From fusion groups to kernel launches
+summary: One dispatch passes through four abstraction layers — region, workgroups, executable/export, and flow.dispatch. The workload is captured in Flow, while the workgroup count is resolved by the backend.
+status: ready
+order: 3
+source: compiler/src/iree/compiler/DispatchCreation/Passes.cpp
+updated: 2026-12-03
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## What problem does it solve
+
+In IREE, a **dispatch** is one device-side parallel execution, roughly one kernel launch. It is not a dialect; it is a set of abstractions inside the `flow` dialect:
+
+- Which ops fuse together?
+- How is the computation divided into workgroups on the device?
+- How is kernel code extracted, and how does the host call it?
+- How is the workgroup count computed?
+
+These four questions map to four IR layers.
+
+## The four transformations
+
+```text
+linalg / tensor ops
+        │
+        │  FormDispatchRegions
+        ▼
+flow.dispatch.region          ← fusion group, implicit capture, host side
+        │
+        │  ConvertDispatchRegionsToWorkgroups
+        ▼
+flow.dispatch.workgroups      ← device grid + explicit ABI, IsolatedFromAbove
+        │
+        │  OutlineDispatchRegions
+        ▼
+flow.executable               ← symbolised code module
+  + flow.executable.export    ← entry point + workgroup count region
+  + flow.dispatch             ← host-side call site
+```
+
+| Layer | Question | Key traits |
+|---|---|---|
+| `flow.dispatch.region` | Which ops fuse? | Implicit capture, lightweight, may contain control flow |
+| `flow.dispatch.workgroups` | How does it run on device? | 3D grid, workload, body ABI, tile load/store |
+| `flow.executable.export` | What is the entry point and count? | Symbol, workgroup count region |
+| `flow.dispatch` | How does the host call it? | References `@exe::@export`, only arguments and workload |
+
+## Real IR at each layer
+
+### Fusion group: flow.dispatch.region
+
+```text
+%c1 = arith.constant 1 : index
+%0 = flow.dispatch.region[%arg0, %arg1] -> (tensor<?x?xf32>{%arg0, %arg1}) {
+  %1 = tensor.empty(%arg0, %arg1) : tensor<?x?xf32>
+  flow.return %1 : tensor<?x?xf32>
+} count(%arg2 : index, %arg3 : index) -> (index, index, index) {
+  flow.return %arg2, %arg3, %c1 : index, index, index
+}
+```
+
+- `[...]` is the workload.
+- `-> (type{%dims})` is the result type plus its dynamic dimensions.
+- The body can implicitly capture outer values and may contain control flow.
+- `count(...)` is the workgroup count region: workload in, XYZ out.
+
+This layer only groups the ops to fuse; it has no device ABI yet.
+
+### Device grid: flow.dispatch.workgroups
+
+```text
+%0 = flow.dispatch.workgroups[%x, %y](%arg0)
+    : (tensor<8x4xf32>) -> tensor<4x8xf32> = (
+      %arg: !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>>,
+      %ret: !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+    ) {
+  %v = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]
+      : !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>> -> tensor<8x4xf32>
+  iree_tensor_ext.dispatch.tensor.store %v, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]
+      : tensor<4x8xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+  flow.return
+}
+```
+
+| Part | Content |
+|---|---|
+| Workload | `[%x, %y]`, only used by the count region and the backend |
+| Arguments | `(%arg0)`, real host-side tensors |
+| Type signature | External value semantics |
+| Body | One `dispatch.tensor` block argument per argument/result |
+
+Hard rules for the body:
+
+1. Arguments are **dispatch.tensor placeholders**, not plain tensors.
+2. Inputs are read with `iree_tensor_ext.dispatch.tensor.load`; outputs are written with `...store`.
+3. Multiple workgroups writing the same output region is **undefined behaviour**; overlapping reads are fine.
+4. `flow.return` inside the body takes no operands.
+5. Use `flow.dispatch.workgroup.id` / `count` / `size` instead of hardcoding parallel information.
+6. `workgroups` is `IsolatedFromAbove`, so it cannot implicitly capture.
+
+### Extracted code: executable and export
+
+```text
+flow.executable @ex0 {
+  flow.executable.export @dispatch_fn
+  builtin.module {
+    util.func public @dispatch_fn(%cst : index, %arg0 : tensor<4xf32>) -> tensor<4xf32> {
+      util.return %arg0 : tensor<4xf32>
+    }
+  }
+}
+```
+
+- `flow.executable` is a symbol table whose body holds an export plus an inner module.
+- The real kernel code lives in functions inside the inner module.
+- Multiple exports may reference the same internal function.
+- An export may carry its own count region:
+
+```text
+flow.executable private @ex0 {
+  flow.executable.export public @dispatch workgroups(%arg0: index, %arg1: index)
+      -> (index, index, index) {
+    flow.return %arg0, %arg1, %arg0 : index, index, index
+  }
+}
+```
+
+### Host call: flow.dispatch
+
+```text
+%0 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0)
+    : (index, tensor<4xf32>) -> tensor<4xf32>
+```
+
+- `@ex0::@dispatch_fn` references the export.
+- `[%cst]` is the workload, `(%cst, %arg0)` are arguments.
+- It can reference multiple entry points at once: `flow.dispatch {@ex0::@dispatch_a, @ex0::@dispatch_b}(%arg0)`.
+- A tied result is written as the argument's SSA value:
+
+```text
+%0, %1 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0, %arg1)
+    : (index, tensor<4xf32>, tensor<8xf32>) -> (%arg0, %arg1)
+```
+
+## A minimal walkthrough
+
+Take `staticShapeDispatch` from `outline_dispatch_regions.mlir`.
+
+**Before outlining**
+
+```text
+util.func public @staticShapeDispatch(%arg0 : tensor<8x4xf32>) -> tensor<4x8xf32> {
+  %x = arith.constant 100 : index
+  %y = arith.constant 50 : index
+  %0 = flow.dispatch.workgroups[%x, %y](%arg0)
+      : (tensor<8x4xf32>) -> tensor<4x8xf32> = (
+        %arg: !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>>,
+        %ret: !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+      ) {
+    %arg_value = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]
+        : !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>> -> tensor<8x4xf32>
+    %ret_value = "test.sink"(%arg_value) : (tensor<8x4xf32>) -> (tensor<4x8xf32>)
+    iree_tensor_ext.dispatch.tensor.store %ret_value, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]
+        : tensor<4x8xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+    flow.return
+  }
+  util.return %0 : tensor<4x8xf32>
+}
+```
+
+**After outlining**
+
+```text
+flow.executable private @staticShapeDispatch_dispatch_0 {
+  flow.executable.export public @staticShapeDispatch_dispatch_0
+  builtin.module {
+    func.func @staticShapeDispatch_dispatch_0(
+        %arg: !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>>,
+        %ret: !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>) {
+      %arg_value = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]
+          : !iree_tensor_ext.dispatch.tensor<readonly:tensor<8x4xf32>> -> tensor<8x4xf32>
+      %ret_value = "test.sink"(%arg_value) : (tensor<8x4xf32>) -> (tensor<4x8xf32>)
+      iree_tensor_ext.dispatch.tensor.store %ret_value, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]
+          : tensor<4x8xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<4x8xf32>>
+      return
+    }
+  }
+}
+
+util.func public @staticShapeDispatch(%arg0 : tensor<8x4xf32>) -> tensor<4x8xf32> {
+  %x = arith.constant 100 : index
+  %y = arith.constant 50 : index
+  %0 = flow.dispatch @staticShapeDispatch_dispatch_0::@staticShapeDispatch_dispatch_0[%x, %y](%arg0)
+      : (tensor<8x4xf32>) -> tensor<4x8xf32>
+  util.return %0 : tensor<4x8xf32>
+}
+```
+
+Only three things change: the body moves into the executable, workgroups becomes `flow.dispatch`, and the workload moves to the call site.
+
+## Workload and workgroup count
+
+Flow does not know the target device yet, so the count **cannot** be resolved there. The chain has three steps:
+
+| Step | Location | What happens |
+|---|---|---|
+| 1 | DispatchCreation | Capture the workload (by default every `index` operand) |
+| 2 | workgroups / export | Store the `workgroup_count` region |
+| 3 | Backend codegen | Resolve placeholder ops into the real count |
+
+Default placeholder ops:
+
+- `iree_tensor_ext.dispatch.workgroup_count_from_slice`: derives the workgroup count from a program slice of the dispatch body.
+- `iree_tensor_ext.dispatch.workgroup_count_split_reduction_modifier`: adjusts for split reductions.
+- `iree_tensor_ext.dispatch.workload.ordinal`: maps captured values back to workload indices.
+
+A conceptual matmul example:
+
+```text
+workload = (M, N, K)
+count.x = ceil(M / tileM)
+count.y = ceil(N / tileN)
+count.z = 1 (or the split-K factor)
+```
+
+Tile sizes are backend decisions; Flow IR only contains the workload and the count region.
+
+Parallel-information mapping:
+
+| Flow op | CUDA | SPIR-V |
+|---|---|---|
+| `flow.dispatch.workgroup.id` | `blockIdx` | `WorkgroupId` |
+| `flow.dispatch.workgroup.count` | `gridDim` | `NumWorkgroups` |
+| `flow.dispatch.workgroup.size` | `blockDim` | `WorkgroupSize` |
+
+## Pass chain
+
+**DispatchCreation**
+
+| Pass | Purpose |
+|---|---|
+| `FusionPreprocessingPass` | Preprocess for fusion |
+| `ElementwiseOpFusionPass` etc. | Elementwise, reshape, and pad fusion |
+| `FormDispatchRegionsPass` | Form `flow.dispatch.region` |
+| `ConvertDispatchRegionsToWorkgroupsPass` | Region → workgroups |
+| `ConvertTensorToFlowPass` | Convert tensor ops to flow.tensor |
+| `MaterializeDefaultWorkgroupCountRegionPass` | Fill the count region |
+| `BitcastUnsupportedElementTypesPass` | Handle unsupported element types |
+
+**Flow**
+
+| Pass | Purpose |
+|---|---|
+| `OutlineDispatchExternsPass` | External dispatch → executable |
+| `OutlineDispatchRegionsPass` | Workgroups → executable + `flow.dispatch` |
+| `AnnotateDispatchesPass` | Annotations for profiling |
+| `DeduplicateExecutablesPass` | Merge equivalent executables |
+| `OutlineConstantsPass` | Tensor constant → `util.global` |
+
+## Five-step IR check
+
+1. **Count dispatches**: how many `flow.dispatch` / `flow.dispatch.workgroups`?
+2. **Read the workload**: what is in `[...]`? Does it cover all index arguments?
+3. **Read the count region**: what does `count(...)` or the export's `workgroups(...)` return?
+4. **Check the body ABI**: are block arguments `dispatch.tensor`? Is any result tied?
+5. **Inspect the executable**: do inner function signatures match the export? Are there duplicates?
+
+```bash
+# Stop after dispatch formation
+iree-opt --iree-dispatch-creation-pipeline input.mlir
+
+# Run only Flow outlining
+iree-opt --iree-flow-transformation-pipeline input.mlir
+
+# Dump the dispatch dependency graph
+iree-compile --iree-flow-dump-dispatch-graph \
+             --iree-flow-dump-dispatch-graph-output-file=dispatch.dot model.mlir
+```
+
+## Common misconceptions
+
+- **Do not look for a `dispatch` dialect**: only `flow.dispatch.*` exists; `DispatchCreation` is a phase.
+- **Do not mix up the two load/store pairs**: `flow.tensor.load/store` is host-side single-element access; `dispatch.tensor.load/store` is tile/slice access inside a kernel.
+- **Body arguments are not plain tensors**: they are `!iree_tensor_ext.dispatch.tensor`.
+- **Do not hardcode workgroup id/size**: the dispatch may be specialized for multiple targets.
+- **`flow.dispatch` is not workgroups**: the former is the host call after outlining, the latter is the device computation before it.
+- **`flow.return` with no operands is normal**: workgroups results are written through stores.
+- **`flow.dispatch.entry` is an old name**: the 2020 spelling; it is now `flow.executable.export`.
+- **Comments can be stale**: `MaterializeDefaultWorkgroupCountRegion.cpp` mentions `flow.dispatch.workgroups_count_from_body_slice`, which does not exist; the real op is TensorExt's `dispatch.workgroup_count_from_slice`.
+
+## Source locations
+
+```text
+compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td
+compiler/src/iree/compiler/Dialect/Flow/Transforms/OutlineDispatchRegions.cpp
+compiler/src/iree/compiler/DispatchCreation/Passes.cpp
+compiler/src/iree/compiler/DispatchCreation/ConvertDispatchRegionsToWorkgroups.cpp
+compiler/src/iree/compiler/Dialect/TensorExt/IR/TensorExtOps.td
+```
+
+For the Flow type system, op families, and ABI summary, see <I18nLink href="/iree/flow-dialect/">IREE Flow Dialect</I18nLink>.
