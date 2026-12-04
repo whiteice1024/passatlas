@@ -14,6 +14,9 @@ sources:
 updated: 2026-12-03
 ---
 
+import I18nLink from '../../../components/I18nLink.astro';
+
+
 ## 静态规划不够用的三个原因
 
 「计划静态化」的前提是「生命周期在编译期完全可见」。真实推理栈里这三个条件经常不成立：
@@ -118,4 +121,4 @@ iree-compile --iree-hal-target-device=local \
   --mlir-print-ir-after-all input.mlir 2> all.mlir
 ```
 
-dump 出来的 IR 里，`!stream.resource<transient>` 是参与复用的临时资源，`stream.resource.alloca` / `dealloca` 的 timepoint 链就是运行时 ringbuffer 看到的生命周期。pass 名随版本变动，用最后一条命令定位；相关源码在 `compiler/src/iree/compiler/Dialect/Stream/Transforms/` 与 `runtime/src/iree/hal/pool.h`，编译期与运行时两侧的接口只有 timepoint 一个约定。
+dump 出来的 IR 里，`!stream.resource<transient>` 是参与复用的临时资源，`stream.resource.alloca` / `dealloca` 的 timepoint 链就是运行时 ringbuffer 看到的生命周期。pass 名随版本变动，用最后一条命令定位；相关源码在 `compiler/src/iree/compiler/Dialect/Stream/Transforms/` 与 `runtime/src/iree/hal/pool.h`，编译期与运行时两侧的接口只有 timepoint 一个约定。serving 侧的 KV cache 是同一族问题的另一面：生命周期由请求决定、随 token 增长，见 <I18nLink href="/planning/kv-cache/">KV Cache</I18nLink>。

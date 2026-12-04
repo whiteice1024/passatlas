@@ -3,7 +3,7 @@ title: Systems
 subtitle: 调度即规划、契约与切分
 summary: 越靠近专用硬件，分配越早、越静态、越与调度耦合：LATTICE 把规划变成调度必须遵守的契约，Cerebras 在每 PE 48KB 的二维网格上让 buffer 分配成为 place & route 的副产品；通用栈则退回「编译期精确复用 + 运行时池兜底」，Luminal 还多一步搜索，模块切分则把规划单位从字节换成文件。
 status: ready
-order: 6
+order: 7
 sources:
   - label: LATTICE · 统一调度、内存规划与流水线重构 (arXiv:2607.17422)
     href: https://arxiv.org/abs/2607.17422
@@ -92,7 +92,7 @@ Luminal 的设计说明了一个容易忽略的事实：**真正省内存的杠�
 常量先编译成 .so，主 .so 用 -L/-l 链接
 ```
 
-换来三件事：主模块 IR 不再内嵌权重 blob；每个 `.so` 有大小上界，设备端可以分段加载 / 映射；编译期峰值下降。限制也很具体：阈值不可配置、`estimateConstantTensorMemoryFootprint` 返回 `int`、超过 2GB 会溢出、pass 没有单测。
+换来三件事：主模块 IR 不再内嵌权重 blob；每个 `.so` 有大小上界，设备端可以分段加载 / 映射；编译期峰值下降。限制也很具体：阈值不可配置、`estimateConstantTensorMemoryFootprint` 返回 `int`、超过 2GB 会溢出、pass 没有单测。常量内存为什么是另一套问题，见 <I18nLink href="/planning/constants/">Constants</I18nLink>。
 
 ## 横向对比
 

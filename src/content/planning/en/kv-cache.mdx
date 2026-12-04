@@ -1,0 +1,134 @@
+---
+title: KV Cache
+subtitle: Request lifetimes and paging
+summary: "KV cache is the serving-side mirror of memory planning: not an activation graph fixed at compile time, but a first-class memory object that grows with every token of every request and is released when the request ends. PagedAttention replaces contiguous allocation with a fixed-size block table, pushing fragmentation to near zero; prefix sharing, preemption and tiered placement are the planning decisions on top."
+status: ready
+order: 6
+sources:
+  - label: PagedAttention / vLLM · Efficient Memory Management for Large Language Model Serving with PagedAttention (arXiv:2309.06180)
+    href: https://arxiv.org/abs/2309.06180
+  - label: KV cache management survey · the locality / lifetime / ownership / substrate axes (arXiv:2607.02574)
+    href: https://arxiv.org/abs/2607.02574
+updated: 2026-12-04
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## What it is, and how it differs from activation memory
+
+The activation tensors on the previous pages have static shapes and a `[birth, last]` lifetime that is visible at compile time. KV cache is nothing like that:
+
+- it is **one copy per request, growing with every token** — every generated token appends one key and one value for every layer;
+- its lifetime runs from request arrival to request completion, and in between it **grows monotonically and never shrinks**;
+- it is **mutable**, and it is read again on every decoding step.
+
+The size is easy to compute. With `L` layers, `H` heads, head dimension `D` and `b` bytes per element, the KV cache per token is
+
+```text
+2 · L · H · D · b        the leading 2 is one copy for K and one for V
+```
+
+For a Llama-2-7B-shaped configuration (32 layers, 32 heads, head_dim 128, fp16):
+
+```text
+per token     2 × 32 × 32 × 128 × 2 B = 512 KiB
+4K context    512 KiB × 4096      ≈ 2.0 GiB    (one request)
+8K context    512 KiB × 8192      ≈ 4.0 GiB
+```
+
+So a handful of concurrent 4K requests can hold more KV cache than the model weights. That is why serving systems treat KV cache as a **first-class memory object** rather than a temporary tensor that disappears when a request is done.
+
+## The three problems with naive allocation
+
+The intuitive implementation reserves one contiguous region of `max_seq_len` per request and frees it at the end. It has three problems:
+
+- **Over-reservation.** The actual generation is usually far shorter than the limit, and the reserved tail cannot be used by anyone else for the whole request;
+- **Fragmentation.** Request lengths vary, so contiguous allocation creates external fragmentation; the scattered leftovers cannot fit a new request and the batch shrinks;
+- **Unpredictability.** Lengths are only known at runtime, so the allocator cannot pack ahead of time the way a static planner does.
+
+The paper sums this up as: the KV cache of each request is “huge and grows and shrinks dynamically”; managed poorly, the memory is wasted by fragmentation and redundant duplication, which caps the batch size.
+
+## PagedAttention: KV cache as virtual memory
+
+PagedAttention brings the operating system's virtual memory and paging into attention: **logically contiguous, physically blocked**.
+
+```text
+logical KV sequence   block 0   block 1   block 2 ...
+                         │         │         │
+block table              ▼         ▼         ▼
+physical block pool      #7        #2        #9        ← scattered anywhere, allocated on demand
+```
+
+- Block size is fixed (16 tokens is a common choice), allocated and grown on demand;
+- Every request keeps a **block table** mapping logical block numbers to physical blocks; the attention kernel reads blocks through the table;
+- Unallocated blocks simply do not exist, so **over-reservation disappears**;
+- The bound on waste becomes the request's last, partially filled block: for the 7B configuration above, a 16-token block is 8 MiB, so at most one mostly-empty block is wasted;
+- The block table makes **sharing** natural: parallel sampling and beam-search branches reference the same physical blocks, with reference counting plus copy-on-write (COW) so branches diverge safely; different requests with the same prefix can share the prefix blocks directly.
+
+The paper reports “near-zero waste” plus flexible sharing within and across requests, and a **2–4×** throughput improvement over FasterTransformer and Orca at the same latency, with a larger gain for longer sequences, bigger models and more complex decoding.
+
+## Four decisions from a planning point of view
+
+Treated as a memory-planning problem, KV cache has four decisions. They look like the static arena decisions, but every one of them is **online**:
+
+| Decision | Static arena | KV cache |
+| --- | --- | --- |
+| Allocation | offsets fixed at compile time | at runtime, per request and per block |
+| Reuse | lifetimes must not overlap | share the same bytes across requests at the same time (prefix / branches) |
+| Eviction | does not exist | preempt under pressure: swap out to CPU, or drop and recompute |
+| Placement | one device address space | local / tiered / remote, decided by bandwidth and capacity |
+
+The KV cache survey classifies more than thirty systems along four axes — **locality, lifetime, ownership, substrate** — and distils five architectural archetypes (local-paged, disaggregated-pipeline, shared-store, memory-pool, hybrid-tier). The lifetime axis has the same ancestry as compiler liveness analysis; the ownership axis — who holds a block, who shares it, who frees it — explains most of the remaining design variance in distributed settings.
+
+## Compared with DSA
+
+| Dimension | Static activation arena | KV cache |
+| --- | --- | --- |
+| Lifetime | interval known at compile time | known at runtime only (arrival, generated length) |
+| Size | static shape | grows monotonically with tokens |
+| Reuse | disjoint lifetimes share an address | the same bytes are shared simultaneously |
+| Allocation granularity | arbitrary size, aligned | fixed-size blocks |
+| Metadata | one offset | a block table |
+| Failure handling | peak grows, still legal | preempt, reject requests, or shrink the batch |
+| Objective | minimise peak | throughput / latency / fairness |
+
+This table explains why <I18nLink href="/planning/arena/">a certified static plan</I18nLink> cannot help: the compiler cannot see requests, and the lifetime is not an interval but “from now until the request ends”. The only thing that can be prepared ahead of time is the **interface** — make the allocator a block manager and let compile-time kernels accept a block table instead of a contiguous address.
+
+## The mirror image of constant memory
+
+Only two kinds of memory in this section are not “activations in the graph”:
+
+- **Constants (weights)**: read-only, resident for the whole run, shared by every request — planning can only decide where they live, never reuse them; see <I18nLink href="/planning/constants/">Constants</I18nLink>;
+- **KV cache**: mutable, request-scoped, grows with tokens — planning can only decide how to block, share and evict it.
+
+Neither is a DSA packing target, yet both dominate the peak of a real system. Understanding that is the only way to explain why a compiler-side memory planner optimises just one part of device memory.
+
+## Run it yourself
+
+The snippet below is pure arithmetic for estimating KV cache pressure at any configuration:
+
+```python
+def kv_bytes(layers, heads, head_dim, tokens, bytes_per_elem=2):
+    return 2 * layers * heads * head_dim * bytes_per_elem * tokens
+
+per_token = kv_bytes(32, 32, 128, 1)
+print(f"per token: {per_token / 1024:.0f} KiB")
+for ctx in (4096, 8192, 32768):
+    print(f"{ctx:>5} tokens: {kv_bytes(32, 32, 128, ctx) / 2**30:.1f} GiB")
+
+# 8 requests of 4K each in one batch: 8× the KV cache
+print(f"8 requests @4K: {8 * kv_bytes(32, 32, 128, 4096) / 2**30:.1f} GiB")
+```
+
+Output:
+
+```text
+per token: 512 KiB
+ 4096 tokens: 2.0 GiB
+ 8192 tokens: 4.0 GiB
+32768 tokens: 16.0 GiB
+8 requests @4K: 16.0 GiB
+```
+
+Swap in the `layers / heads / head_dim` of the model you care about and you get its per-token KV cost. Divide that by the block size to get the size of one block in a paged scheme; multiply it by the concurrency to get the KV capacity floor for serving.

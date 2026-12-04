@@ -3,7 +3,7 @@ title: Systems
 subtitle: Contracts, schedules, and granularity
 summary: "The closer to special-purpose hardware, the earlier, more static and more scheduling-coupled the allocation: LATTICE turns planning into a contract the schedule must obey, Cerebras makes buffer allocation a by-product of place & route on a 2-D grid with 48KB per PE; a general-purpose stack falls back to exact compile-time reuse plus a runtime pool as a backstop, Luminal adds a search step, and module splitting changes the unit of planning from bytes to files."
 status: ready
-order: 6
+order: 7
 sources:
   - label: LATTICE · unified scheduling, memory planning and pipeline restructuring (arXiv:2607.17422)
     href: https://arxiv.org/abs/2607.17422
@@ -92,7 +92,7 @@ constant modules must be NoOptimization (otherwise O2/O3 drops pure-constant glo
 compile constants into a .so first, link the main .so with -L/-l
 ```
 
-Three things in return: the main module IR no longer embeds weight blobs; each `.so` has an upper size bound, so the device can load / map it in pieces; compile-time peak drops. The limits are concrete too: the threshold is not configurable, `estimateConstantTensorMemoryFootprint` returns `int`, past 2GB it overflows, and the pass has no unit tests.
+Three things in return: the main module IR no longer embeds weight blobs; each `.so` has an upper size bound, so the device can load / map it in pieces; compile-time peak drops. The limits are concrete too: the threshold is not configurable, `estimateConstantTensorMemoryFootprint` returns `int`, past 2GB it overflows, and the pass has no unit tests. Why constant memory is a different problem is on <I18nLink href="/planning/constants/">Constants</I18nLink>.
 
 ## Side by side
 

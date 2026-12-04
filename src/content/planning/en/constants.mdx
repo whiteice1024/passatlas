@@ -1,0 +1,117 @@
+---
+title: Constants
+subtitle: The 99% planning cannot touch
+summary: "Memory planning only packs activations; weights are read-only constants resident for the whole program, so their lifetime overlaps everything and no reuse is possible. Qualcomm's 2025 LLVM talk puts 99% of a large model's memory footprint in constant parameters, which is why the engineering answer is different: a separate constant region, one packed backing storage, and constants-only modules of at most 500MB that can be loaded independently."
+status: ready
+order: 9
+sources:
+  - label: Slama & Baskaran · Accelerating ML on Hexagon (2025 LLVM Developers' Meeting, 2025-10-28)
+    href: https://llvm.org/devmtg/2025-10/
+  - label: qualcomm/hexagon-mlir · lower-constants-separately and constants-only modules
+    href: https://github.com/qualcomm/hexagon-mlir
+  - label: IREE · Stream dialect Transforms (pack-constants / layout-slices)
+    href: https://github.com/iree-org/iree/tree/main/compiler/src/iree/compiler/Dialect/Stream/Transforms
+updated: 2026-12-04
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## Why the planner cannot touch constants
+
+Every planner on the previous pages solves one problem: let buffers with disjoint lifetimes reuse the same address space. Constants are the exact opposite:
+
+- **Their lifetime equals the program's lifetime.** Weights, biases and constant tensors stay resident from load to exit, overlapping every activation interval;
+- **They are not writable and cannot be reused.** Read-only data cannot be overwritten by somebody else's activation, so address reuse simply does not exist for constants;
+- **They can be shared across requests.** Load once, and every inference request reads the same copy — a good property, but it belongs to loading and mapping policy, not to packing.
+
+Device memory therefore decomposes roughly as
+
+```text
+peak ≈ constants + peak activations + workspace + KV cache
+                     ↑                       ↑
+             planner cannot touch     planner only moves this
+```
+
+This decomposition explains why planning gains depend so much on the model shape: activation-heavy workloads (training, small models, large batches) leave room for planning; weight-heavy workloads (large-model inference) leave almost none.
+
+## The 99% observation
+
+In the 2025 LLVM Developers' Meeting talk on the Hexagon MLIR compiler, Qualcomm gave a very direct motivation:
+
+> For large models we want to split the module into parts that the operating system can load independently. Since **99% of the memory footprint is due to constant parameters (weights, biases, factors)**, the constants must be lowered separately.
+
+Note the scope: this is an observation from their LLM deployment, not a universal theorem. But it makes an engineering fact plain — **when constants dominate, activation planning can only move the remainder**. An arithmetic example:
+
+```text
+weights 4 GiB + peak activations 200 MiB  ⇒  total 4296 MiB
+planning saves 40% of activations         ⇒  80 MiB
+share of the total                        ⇒  1.86%
+```
+
+For such models the real memory lever is not the planner but “where constants live and how they are loaded”. That is what the next three techniques address.
+
+## Where constants live: three approaches
+
+**Glow: a separate region, deduplicated across functions.** Memory objects fall into Constant / Placeholder / Activation; constants get their own region, and the same constant is allocated once across functions. `RuntimeBundle` creates constants → placeholders → activations in that order, with constants first because their offsets are fully static.
+
+**IREE: outline them as globals, then pack.** Flow's `OutlineConstantsPass` turns `flow.tensor.constant` into a module-level `util.global` — the natural hook for module splitting or external constant files; Stream's `pack-constants` collects scattered constants into one contiguous backing storage, after which `layout-slices` can compute stable alignment, padding and offsets. In the Stream type system, `!stream.resource<constant>` is a lifetime class alongside `transient` and `global`.
+
+**MLIR module splitting: cut them out and load them separately.** Qualcomm's `--lower-constants-separately` turns one module into N constants-only modules: the main module replaces each constant `llvm.mlir.global` with an `extern`, the constant modules keep the definitions, each compiles to its own `.so`, and the main module links against them. The details (500 MB buckets, `NoOptimization`, link order, `int` overflow) are on <I18nLink href="/mlir/module-splitting/">Module Splitting</I18nLink>.
+
+## Packing is not the same as splitting
+
+| Technique | What it solves | Granularity | Cost |
+| --- | --- | --- | --- |
+| Constant region (Glow) | placement and addressing: offsets known statically | one tensor | an IR that separates the three object classes |
+| Packing (pack-constants) | segment count and alignment: one contiguous backing storage with stable offsets | the whole constant set | data movement during packing |
+| Splitting (module splitting) | compile/load peak: N independently loadable pieces | ≤ 500 MB each | link complexity, symbol management |
+
+Neither packing nor splitting reduces total bytes — both change **granularity and peak**. What actually reduces constant bytes is quantisation and sparsity, a different line of work, not memory planning.
+
+## Engineering pitfalls
+
+- **Constant modules must be `NoOptimization`**: otherwise O2/O3 deletes the pure-constant globals as dead code;
+- **The main module's `extern` must not be `isConstant=true`**, or it becomes a duplicate definition;
+- **Link order is fixed**: constant `.so` files are produced first, the main `.so` links them with `-L/-l`;
+- **Symbols must be globally unique across the constant `.so` files**, or linking conflicts;
+- **Do not compute sizes with `int`**: interfaces such as `estimateConstantTensorMemoryFootprint` overflow above 2 GB;
+- **The threshold is hard-coded**: the 500 MB bucket has no pass option, so another device means editing code.
+
+Individually these look like implementation trivia; together they say one thing: **constant-memory optimisation mostly happens at the compiler-artifact and linker level, not at the algorithm level.**
+
+## The mirror image of KV cache
+
+| Dimension | Constants | KV cache |
+| --- | --- | --- |
+| Mutability | read-only | mutable |
+| Lifetime | whole run (load to exit) | request-scoped, grows with tokens |
+| One copy per request? | shared by all | one per request by default, prefix-shareable |
+| Optimisation tools | placement, packing, splitting, independent loading | blocking, sharing, eviction, tiered placement |
+| What the planner decides | where it lives | how it is blocked and reclaimed |
+
+Neither class is a “temporary tensor with a disjoint lifetime”, so neither falls inside classic DSA; yet both dominate the peak of a real system. That is also why the <I18nLink href="/planning/runtime/">Runtime Reuse</I18nLink> page puts pools and queues on the table — whatever the compiler cannot see, the runtime has to absorb.
+
+## Run it yourself
+
+The most direct way to watch IREE handle constants is to dump the IR and observe `flow.tensor.constant` becoming `util.global` and then being collected into a backing storage:
+
+```bash
+iree-compile --iree-hal-target-device=local input.mlir -o out.vmfb
+
+# dump every stage, then locate the pass you need
+iree-compile --iree-hal-target-device=local \
+  --mlir-print-ir-after-all input.mlir 2> all.mlir
+
+# after outlining: module-level globals
+grep -n "util.global" all.mlir | head
+
+# Stream stage: constant resources that take part in packing
+grep -n "stream.resource<constant>" all.mlir | head
+```
+
+Pass names change between versions, hence `--mlir-print-ir-after-all` rather than a hard-coded `--mlir-print-ir-after=`. To look at the actual module-splitting output, run `--lower-constants-separately` as described on the <I18nLink href="/mlir/module-splitting/">Module Splitting</I18nLink> page.
+
+## One sentence
+
+Memory planning is good at “letting intermediate tensors share addresses”. Constants can neither share nor need to share; what they need is **to be placed in the right place and loaded at the right granularity**. Keep the two apart, and you will not expect the planner to solve the 99%.

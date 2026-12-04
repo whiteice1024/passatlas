@@ -1,0 +1,134 @@
+---
+title: KV Cache
+subtitle: 请求级生命周期与分页
+summary: KV cache 是内存规划在 serving 侧的另一面：它不是一张编译期定死的激活图，而是每个请求随 token 增长、随请求结束释放的一等内存对象。PagedAttention 把连续分配换成固定大小的块表，把碎片压到近零；前缀共享、抢占与分层放置则是这块内存上的规划决策。
+status: ready
+order: 6
+sources:
+  - label: PagedAttention / vLLM · Efficient Memory Management for Large Language Model Serving with PagedAttention (arXiv:2309.06180)
+    href: https://arxiv.org/abs/2309.06180
+  - label: KV cache 管理综述 · locality / lifetime / ownership / substrate 四轴 (arXiv:2607.02574)
+    href: https://arxiv.org/abs/2607.02574
+updated: 2026-12-04
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## 它是什么，和激活内存差在哪
+
+前几页的激活张量都有编译期可见的静态形状和 `[birth, last]` 生命周期。KV cache 完全不是这样：
+
+- 它是 **每个请求一份、随 token 增长** 的张量——注意力每生成一个 token，就要为每一层追加一个 key 和一个 value；
+- 它的生命周期从请求开始，到请求结束才释放，中间**单调增长、不会缩小**；
+- 它是**可写**的，而且会被解码步骤反复读取。
+
+大小可以直接算出来。设层数 `L`、头数 `H`、每头维度 `D`、每元素 `b` 字节，则每个 token 的 KV cache 是
+
+```text
+2 · L · H · D · b        前导 2 是 K 和 V 各一份
+```
+
+按 Llama-2-7B 的配置（32 层、32 头、head_dim 128、fp16）估算：
+
+```text
+每 token     2 × 32 × 32 × 128 × 2 B = 512 KiB
+4K 上下文    512 KiB × 4096      ≈ 2.0 GiB    （单个请求）
+8K 上下文    512 KiB × 8192      ≈ 4.0 GiB
+```
+
+也就是说，一个 batch 里同时服务几个 4K 请求，KV cache 就比模型权重占得还多。这就是为什么 serving 系统把 KV cache 当作**一等内存对象**，而不是请求跑完后自己消失的临时张量。
+
+## 朴素分配的三个问题
+
+最直觉的实现是：请求进来时按 `max_seq_len` 预留一段连续显存，用完释放。它有三个问题：
+
+- **过预留。** 实际生成长度通常远小于上限，预留的那部分在整个请求期间都不能给别人用；
+- **碎片。** 请求长度参差不齐，连续分配会产生外部碎片；剩下的零散空间放不下新请求，只能降 batch；
+- **不可预测。** 长度到运行时才知道，分配器无法像静态规划那样提前装箱。
+
+论文把这三点概括为：KV cache「huge and grows and shrinks dynamically」，管理不当时会被碎片与冗余副本严重浪费，直接限制 batch size。
+
+## PagedAttention：把 KV 当虚拟内存
+
+PagedAttention 的思路是把操作系统那套「虚拟内存 + 分页」搬进注意力：**逻辑上连续，物理上分块**。
+
+```text
+逻辑 KV 序列      block 0   block 1   block 2 ...
+                   │         │         │
+block table        ▼         ▼         ▼
+物理块池          #7        #2        #9        ← 可以任意散落、随时分配
+```
+
+- 块大小固定（常见取值是 16 个 token），按需分配、按需增长；
+- 每个请求维护一张 **block table**，把逻辑块号映射到物理块号；注意力 kernel 顺着表读块；
+- 未分配的块根本不存在，所以**过预留消失**；
+- 浪费上界变成「每个请求最后一个未满的块」：上面那个 7B 配置里，16 token 一块就是每块 8 MiB，最多浪费不到一块；
+- 块表天然支持**共享**：并行采样、beam search 的多个分支引用同一批物理块，用引用计数 + 写时复制（COW）保证分叉后互不影响；前缀相同的不同请求也可以直接共享前缀块。
+
+vLLM 在论文里报告的是「near-zero waste」与请求内/跨请求的灵活共享，吞吐相对 FasterTransformer / Orca 提升 **2–4×**（同延迟水平），序列越长、模型越大、解码算法越复杂，收益越明显。
+
+## 规划视角：四个决策
+
+把 KV cache 当成内存规划问题，决策可以拆成四类——它们和静态 arena 的决策长得像，但都是**在线**的：
+
+| 决策 | 静态 arena | KV cache |
+| --- | --- | --- |
+| 分配 | 编译期定 offset | 运行时按请求、按块分配 |
+| 复用 | 时间不重叠即可复用 | 同一时刻跨请求共享（前缀 / 分叉） |
+| 驱逐 | 不存在 | 内存不足时抢占：换出到 CPU，或丢弃后重算 |
+| 放置 | 单设备地址空间 | 本地 / 分层 / 远端，由带宽与容量决定 |
+
+KV cache 综述用四个轴来分类 30 多个系统：**locality、lifetime、ownership、substrate**，并归纳出五种架构原型（local-paged、disaggregated-pipeline、shared-store、memory-pool、hybrid-tier）。其中 lifetime 轴与编译器的 liveness 分析同源，ownership 轴——谁拥有、谁共享、谁负责释放——在分布式场景里解释了大部分设计差异。
+
+## 与 DSA 的对比
+
+| 维度 | 静态激活 arena | KV cache |
+| --- | --- | --- |
+| 生命周期 | 编译期已知的区间 | 运行时才知道（请求到达、生成长度） |
+| 大小 | 静态 shape | 随 token 单调增长 |
+| 复用方式 | 生命周期不重叠 | 同一时刻共享同一份数据 |
+| 分配粒度 | 任意大小，按对齐 | 固定大小的块 |
+| 元数据 | 一个 offset | block table |
+| 失败处理 | 峰值变大，仍然合法 | 抢占、拒绝请求，或降 batch |
+| 目标 | 最小峰值 | 吞吐 / 延迟 / 公平性 |
+
+这张表解释了为什么 <I18nLink href="/planning/arena/">静态可认证的规划</I18nLink> 帮不上忙：编译期看不见请求，生命周期不是区间而是「从现在到结束」。**能提前做的只有接口**——把分配器做成 block manager，让编译期生成的 kernel 接受一张块表，而不是一段连续地址。
+
+## 和常量内存刚好相反
+
+整个版块里，只有两类内存不是「图里的激活」：
+
+- **常量（权重）**：只读、全程驻留、所有请求共享，规划器只能决定它放在哪，不能复用——见 <I18nLink href="/planning/constants/">Constants</I18nLink>；
+- **KV cache**：可写、请求级生命周期、随 token 增长，规划器只能决定怎么分块、共享与驱逐。
+
+两者都不是 DSA 意义上的「装箱」对象，但都影响真实系统的峰值内存。理解这一点，才能解释为什么编译器的内存规划只优化了设备内存的一部分。
+
+## 自己跑一遍
+
+下面这段只做算术，用来估算任意配置的 KV cache 压力：
+
+```python
+def kv_bytes(layers, heads, head_dim, tokens, bytes_per_elem=2):
+    return 2 * layers * heads * head_dim * bytes_per_elem * tokens
+
+per_token = kv_bytes(32, 32, 128, 1)
+print(f"per token: {per_token / 1024:.0f} KiB")
+for ctx in (4096, 8192, 32768):
+    print(f"{ctx:>5} tokens: {kv_bytes(32, 32, 128, ctx) / 2**30:.1f} GiB")
+
+# 假设一次服务 8 个 4K 请求：KV cache 总量是这个数的 8 倍
+print(f"8 requests @4K: {8 * kv_bytes(32, 32, 128, 4096) / 2**30:.1f} GiB")
+```
+
+输出：
+
+```text
+per token: 512 KiB
+ 4096 tokens: 2.0 GiB
+ 8192 tokens: 4.0 GiB
+32768 tokens: 16.0 GiB
+8 requests @4K: 16.0 GiB
+```
+
+把 `layers / heads / head_dim` 换成你手上的模型配置，就能得到该模型每 token 的 KV 开销——这个数字除以块大小，就是分页方案里一个块的大小；乘以并发数，就是 serving 的 KV 容量下限。

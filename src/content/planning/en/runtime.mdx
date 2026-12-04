@@ -14,6 +14,9 @@ sources:
 updated: 2026-12-03
 ---
 
+import I18nLink from '../../../components/I18nLink.astro';
+
+
 ## Three reasons static planning is not enough
 
 Making the plan static assumes that “lifetimes are fully visible at compile time”. In a real inference stack these three conditions often fail to hold:
@@ -101,6 +104,8 @@ Failure modes must be designed just as clearly:
 - `EXHAUSTED` is not an error; waiting for one notification and retrying is normal in a steady-state pipeline;
 - `OVER_BUDGET` is a rejection: the planned budget is insufficient, and compile time must raise the limit or change the schedule;
 - `OK_NEEDS_WAIT` disguises “memory safety” as one implicit wait; the cost is latency, and what it buys is not requiring manual synchronisation from the user.
+
+KV cache on the serving side is the other face of the same family: its lifetime is decided by the request and grows with tokens, see <I18nLink href="/planning/kv-cache/">KV Cache</I18nLink>.
 
 ## Run it yourself
 
