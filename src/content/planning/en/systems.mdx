@@ -53,7 +53,7 @@ CPE   compress makespan while keeping the plan unchanged
 
 The third stage is what makes it a contract: any reordering must keep `P_mem = (x*, Λ*, E_reuse)` unchanged — the address mapping, the residency mapping and the reuse constraints may not move at all.
 
-The paper reports: against the strongest external method, peak memory / extra DDR traffic / spill count / makespan drop by **18.3% / 20.4% / 14.1% / 16.3%** respectively, and CPE takes another **12.1%** off. This workspace has a reproduction of the algorithm on a 15-command synthetic instance; see <I18nLink href="/planning/bench/">Benchmarks</I18nLink>.
+The paper reports: against the strongest external method, peak memory / extra DDR traffic / spill count / makespan drop by **18.3% / 20.4% / 14.1% / 16.3%** respectively, and CPE takes another **12.1%** off. The MPAS sort key, the DLR victim policy and the CPE acceptance rules are on the <I18nLink href="/planning/lattice/">LATTICE page</I18nLink>; this workspace's 15-command reproduction of the algorithm is on <I18nLink href="/planning/bench/">Benchmarks</I18nLink>.
 
 ## Cerebras / wafer-scale: where malloc does not exist
 

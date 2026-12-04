@@ -1,0 +1,161 @@
+---
+title: LATTICE
+subtitle: Planning as a scheduling contract
+summary: LATTICE turns static memory planning into a first-class contract that the NPU scheduler must honour — MPAS reorders commands to shape the lifetime geometry, DLR materialises that geometry as addresses, spill/reload events and access-level reuse constraints, and CPE recovers makespan only inside what the contract allows. Deleting the reuse constraints immediately produces 36,399 ownership violations.
+status: ready
+order: 7
+sources:
+  - label: LATTICE · Constraint-directed scheduling, memory planning and pipeline refinement for NPUs (arXiv:2607.17422)
+    href: https://arxiv.org/abs/2607.17422
+updated: 2026-12-04
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## What problem does it solve
+
+LATTICE targets Da Vinci-class NPUs: five on-chip tiers — L1, UB, L0A / L0B / L0C — with explicitly managed capacities (the paper's default model uses 4096 / 1024 / 256 / 256 / 512 in trace units); compute commands run on the Cube / Vector / Scalar pipelines, MTE moves data between operators, and SPILL_OUT / SPILL_IN occupy MTE3 / MTE2. Every command is single-issue, and different pipelines may overlap.
+
+In this model, memory planning and command order **determine each other**, whereas classic DSA assumes they can be separated:
+
+- **Topological legality does not imply memory equivalence.** The same command DAG under different legal topological orders keeps only the original predecessor edges, yet the pre-layout logical L1+UB peak swings by **21.2%–81.2%** and the extra DDR traffic swings by 49.5%–67.7%;
+- **Memory feasibility does not imply scheduling freedom.** Once the plan is materialised (address binding plus spill decisions), address reuse introduces **550,492 access-level reuse constraints**; removing them while keeping the topology yields a shorter-looking schedule with **36,399 ownership violations**.
+
+So LATTICE does not chase a “better packer”. It turns the planning result into a **first-class contract** that later stages must preserve, materialises it deterministically in three phases, and checks it with two independent replays.
+
+## Three phases and one contract
+
+```text
+MPAS   memory-pressure-aware topological scheduling
+       pick a legal order σ(1) that reshapes the lifetime geometry (before binding)
+
+DLR    deterministic linear repackaging
+       materialise: tiered addresses x*, event plan Λ*, reuse constraints E_reuse
+
+CPE    critical-path enhancement that preserves the plan
+       refine resource order inside the freedom the contract leaves, to cut makespan
+
+Contract  P_mem = (x*, Λ*, E_reuse)
+Fixed graph  G_fixed = E_prec ∪ E_spill ∪ E_reuse
+```
+
+`E_spill` is built from acquire, access, spill-out, spill-in and release relations; it bounds every access with valid residency and backup periods. `E_reuse` is the ownership barrier for address reuse, with its direction fixed by the landed plan. Every later stage must preserve `P_mem`, or trigger replanning.
+
+## MPAS: free early, allocate late
+
+MPAS is a deterministic Kahn traversal: at each step it takes the **lexicographically smallest** command from the ready set, keyed by
+
+```text
+K_MPAS(v) = ( L(v), Δ(v), −C(v), inputpos(v), id(v) )
+
+L(v)   FREE = 0, ordinary command = 1, ALLOC = 2   ← releases early, allocations late
+Δ(v)   FREE = −s_b, ALLOC = +s_b, otherwise 0      ← in the same class prefer large releases, small allocations
+C(v)   c_v + max_{w ∈ succ(v)} C(w)                ← downstream bottom level, to avoid slowing the critical path
+```
+
+The last two fields (input position, id) only break ties stably. A command enters the ready set only after all predecessors are issued, so the resulting order is legal by construction. MPAS **only chooses the order and the induced lifetime intervals** — physical addresses are still DLR's job.
+
+That single step lowers the pre-layout logical peak by **53.4%** (geometric mean over six traces).
+
+## DLR: tiered best-fit and cost-aware victims
+
+Given `σ(1)`, DLR scans the command stream and keeps, for every storage tier, an offset-sorted free list and a residency map.
+
+**Find a hole first.** For a request of size `s_b` in tier `τ(b)`, the candidate holes are `C_b = { [o, o+ℓ) : ℓ ≥ s_b }`; when non-empty, a deterministic best-fit picks
+
+```text
+(o*, ℓ*) = argmin_{[o, o+ℓ) ∈ C_b} (ℓ − s_b, o)      ← lexicographic: tightest fit, then lowest address
+```
+
+The operands of the current command are **pinned** while its memory state is prepared, so they cannot be evicted.
+
+**No hole, pick a victim.** Let `ν_b(k)` be the next access to buffer `b` after scan position `k`, `ℓ_b` its last access, and the write-back cost `W_b = (α + β·s_b) + s_b`; for L1 / UB the victim maximises
+
+```text
+K_victim(b, k) = ( 1_noWB(b), (ν_b(k) − k) / max(1, W_b), −ℓ_b, −id_b )
+```
+
+`1_noWB` marks a residency that is already dead or safely rematerialisable — avoid needless write-backs first, then balance reuse distance against spill cost. If a future materialisation can rebuild the victim, drop it; otherwise emit an explicit SPILL_OUT. SPILL_IN is emitted only when a valid backup copy exists. L0A / L0B / L0C are near-compute scratch: DLR flushes them eagerly, preferring “no future use” and then “farthest next use”.
+
+**The key point: DLR does not output an offset table alone.** Every allocation, materialisation, spill, reload, drop and release is anchored to a command phase, producing the event plan `Λ*`; when two residencies reuse the same physical range, DLR expands the ownership handover direction into access-level barriers `E_reuse`.
+
+The cost-aware victim policy also pays off measurably: under a fixed MPAS order it lowers DDR traffic by **6.6%** and spill count by **4.4%** versus LRU.
+
+## CPE: scheduling freedom inside the contract
+
+At the end of phase 2 the whole command stream is fully serialised to stay safe — call it **Freeze**. But `E_fixed` does not require that much serialisation; the surplus is just phase 2 being conservative.
+
+CPE first quantifies the freedom: `slack(v) = θ_v⁰ − θ̲_v`, the gap between the start time under Freeze and the earliest start under the fixed graph `G_fixed`. Positive slack is pure pipeline-order delay.
+
+Then it does two things:
+
+1. build a deterministic seed on `G_fixed` (predicted completion, downstream criticality, slack, resource idle gaps, stable input order);
+2. from that better legal order, extract a critical chain and enumerate adjacent same-pipeline swaps in a **bounded neighbourhood** (at most 2 passes, 4 candidate moves).
+
+A candidate `ρ′` is accepted only if all five hold:
+
+```text
+1  G_aug(ρ′) is acyclic and preserves E_fixed
+2  every real pipeline stays single-issue
+3  x*, Λ*, reuse directions, physical residency peak, spill count, DDR traffic are unchanged
+4  the independent verifier accepts it
+5  T_exec(ρ′) < T_exec(ρ)
+```
+
+If none qualifies, Freeze is returned as a non-regressing fallback. CPE cuts the geometric-mean makespan by a further **12.1%**; per workload the two FlashAttention traces gain most (28.2% / 27.7%) because their heterogeneous pipelines expose the most slack, while the convolution trace gains only 6.0%.
+
+## Verification: two independent replays
+
+LATTICE's “verifiable” is not an adjective, it is two replays:
+
+- **planning-level replay**: command coverage, event anchoring, tier capacities, residency state transitions, backup-copy validity, operand availability, physical address disjointness;
+- **timing-level replay**: every edge of `E_fixed ∪ E_pipe(ρ)`, ownership handovers, single-issue execution, acyclicity.
+
+Both replays **recompute** the physical residency peak, DDR traffic and spill count, and require an accepted CPE result to match phase 2 exactly. The diagnostic experiments quantify why the contract is needed:
+
+| Strategy | Legal | Reuse violations | makespan / Freeze |
+| --- | --- | --- | --- |
+| Ignore (drop `E_reuse`) | 0 / 6 | 36,399 | 0.533 (infeasible) |
+| Freeze (full phase-2 order) | 6 / 6 | 0 | 1.000 |
+| CPE (contract preserved) | 6 / 6 | 0 | 0.879 |
+
+The reverse interface was checked as well: reusing the address/event plan generated for the MPAS order on the Stable order makes the verifier report **265,988** event-anchoring, residency, backup-state, capacity or address errors across 6/6 plans. The conclusion is blunt — **once a plan is materialised, any order change must preserve the contract, otherwise it must replan**.
+
+## Experiment scale and results
+
+Six command DAGs from Da Vinci NPU flows (two each of convolution, FlashAttention and matmul), totalling **82,470 commands, 165,562 predecessor edges and 25,920 explicit allocations**; traces range from 1.7K to 36.1K commands. Baselines are command-level instantiations of HMCOS, COSMA, MAGIS and EDA, plus a stable-order reference **Base**.
+
+| Versus | Peak memory | Extra DDR traffic | Spill count | makespan |
+| --- | ---: | ---: | ---: | ---: |
+| Base | −38.3% | −62.0% | −64.9% | −57.5% |
+| strongest external method per metric | −18.3% | −20.4% | −14.1% | −16.3% |
+
+All 24 workload–metric comparisons are best or tied-best; the single best cell is Conv-0, with −53.7% peak, −42.7% DDR traffic, −8.5% spills and −30.3% makespan against the strongest external result. The price is compile time: 2,353.7–434,607.5 ms in total, dominated by CPE (every candidate order gets a full timing evaluation plus verification). CPE is **optional** — disabling it returns the verified MPAS+DLR+Freeze plan, so the fixed envelope doubles as a search-quality ↔ compile-time knob.
+
+## How it differs from classic DSA
+
+| Dimension | Classic DSA | LATTICE |
+| --- | --- | --- |
+| Address space | one contiguous arena | five on-chip tiers with fixed capacities |
+| Lifetime source | static liveness | determined by command order; the order itself is a decision variable |
+| Planning time | after scheduling | during scheduling (MPAS reshapes first) |
+| Failure handling | peak grows, still legal | spill to DDR, or drop and rematerialise |
+| Relation to scheduling | decoupled, one-shot placement | contract: `E_reuse` constrains later ordering |
+| Objective | minimise peak | peak + DDR traffic + spills + makespan |
+
+## Reproduction in this workspace
+
+This workspace has a runnable reproduction of the paper's algorithms 1–3 on a synthetic 15-command, 5-buffer instance (capacities scaled down from the paper's Table II to L1 = 768, UB = 256, L0 = 128). The numbers belong to that instance only:
+
+```text
+MPAS   logical peak 2048 → 1024
+DLR    7 residencies (including history), SPILL_OUT 2, extra DDR traffic 4696
+       (1174 each = 150 + 2×512), physical residency peak M_res = 640 ≤ 768
+       E_reuse 5, |Λ*| = 12 (e15…e26), planning-level verification PASS
+CPE    Freeze 3802 → 3208 ms (−15.6%), trajectory freeze→seed only,
+       no swap accepted, timing-level verification PASS
+diag   drop E_reuse → 1 ownership violation → verifier rejects
+```
+
+The scale is far from the paper: 82,470 commands and 36,399 violations there, 15 commands and 1 violation here. **The reproduction validates the mechanism, it does not produce paper-level conclusions**; the paper's −18.3% / −20.4% / −14.1% / −16.3% and its 12.1% can only be cited from the paper. The full numbers from all three experiments are on <I18nLink href="/planning/bench/">Benchmarks</I18nLink>.

@@ -3,7 +3,7 @@ title: Benchmarks
 subtitle: 装箱质量、真实负载与调度契约
 summary: 三组实验：7 个 DSA 实例上贪心 best-fit 平均多花 10.3% 峰值、最差 32.5%，精确解全部贴住下界但慢 750 倍；三组真实 MLIR 负载上 arena 规划全部命中下界（H = P）；15 条命令的 LATTICE 复现里，删除一条复用约束立刻产生所有权违例。
 status: ready
-order: 7
+order: 8
 sources:
   - label: LATTICE · 统一调度、内存规划与流水线重构 (arXiv:2607.17422)
     href: https://arxiv.org/abs/2607.17422
@@ -90,7 +90,7 @@ mixed_pipeline          54           1           16               1760         0
 
 ## 实验三：LATTICE 复现
 
-对 LATTICE 论文算法 1–3 做了可运行的 Python 翻译：15 条命令、5 个 buffer 的合成 DAG，片上容量按论文表 II 缩小为 L1 = 768、UB = 256、L0A–L0C = 128。
+对 LATTICE 论文算法 1–3 做了可运行的 Python 翻译（算法本身见 <I18nLink href="/planning/lattice/">LATTICE</I18nLink>）：15 条命令、5 个 buffer 的合成 DAG，片上容量按论文表 II 缩小为 L1 = 768、UB = 256、L0A–L0C = 128。
 
 ```text
 MPAS   逻辑峰值 2048 → 1024（减半）

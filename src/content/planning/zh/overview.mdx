@@ -85,7 +85,7 @@ P = max_t  Σ_{i: t ∈ [b_i, ℓ_i)} c_i
 两个地方容易出错、也最有工程含量：
 
 1. **生命周期从哪来。** 纯静态分析只看 IR，会漏掉算子内部的临时分配。Levental 测到 efficientnet_b4 的 TorchScript IR 里只有 379 个中间值、约 50MB，但 profiling 实际捕获到 57,238 次分配、190MB——差了两个数量级。所以 Glow 用调度器 + IR pass 塑造生命周期，Sekiyama 与 Levental 选择先跑一次采样，IREE 则把生命周期显式标进 SSA 的 timepoint。
-2. **调度与规划谁先谁后。** 顺序不同会得到完全不同的峰值。LATTICE 的实测是：同一张命令 DAG 的不同合法拓扑序，逻辑峰值可以差 21.2%–81.2%。这也是 <I18nLink href="/planning/systems/">LATTICE 把规划变成调度契约</I18nLink>的原因。
+2. **调度与规划谁先谁后。** 顺序不同会得到完全不同的峰值。LATTICE 的实测是：同一张命令 DAG 的不同合法拓扑序，逻辑峰值可以差 21.2%–81.2%。这也是 <I18nLink href="/planning/lattice/">LATTICE 把规划变成调度契约</I18nLink>的原因。
 
 ## 四条求解路线
 
@@ -114,7 +114,8 @@ P = max_t  Σ_{i: t ∈ [b_i, ℓ_i)} c_i
 | <I18nLink href="/planning/static/">Static Planners</I18nLink> | Glow / TFLite / Sekiyama / Levental 各自怎么在编译期算死 offset？ |
 | <I18nLink href="/planning/arena/">Certified Arena</I18nLink> | 怎么让规划结果可认证？Subview 不动点分析在证什么？ |
 | <I18nLink href="/planning/runtime/">Runtime Reuse</I18nLink> | 动态尺寸与异步执行怎么办？ringbuffer 与 death frontier 是什么？ |
-| <I18nLink href="/planning/systems/">Systems</I18nLink> | LATTICE、Cerebras、Luminal、模块切分：不同硬件上的规划形态 |
+| <I18nLink href="/planning/systems/">Systems</I18nLink> | Cerebras、Luminal、模块切分…：不同硬件上的规划形态 |
+| <I18nLink href="/planning/lattice/">LATTICE</I18nLink> | 规划怎么变成调度的契约？MPAS / DLR / CPE 各做什么？ |
 | <I18nLink href="/planning/bench/">Benchmarks</I18nLink> | 装箱质量差多少？真实负载上能省多少？三组实验的原始数字 |
 
 ## 关于本版块

@@ -3,7 +3,7 @@ title: Benchmarks
 subtitle: Packing quality, real workloads, and contracts
 summary: "Three sets of experiments: on 7 DSA instances the greedy best-fit spends 10.3% more peak memory on average and 32.5% in the worst case, while the exact solution sits on the lower bound throughout but is 750× slower; on 3 real MLIR workloads the arena planner hits the lower bound every time (H = P); in a 15-command LATTICE reproduction, deleting one reuse constraint immediately produces an ownership violation."
 status: ready
-order: 7
+order: 8
 sources:
   - label: LATTICE · unified scheduling, memory planning and pipeline restructuring (arXiv:2607.17422)
     href: https://arxiv.org/abs/2607.17422
@@ -90,7 +90,7 @@ End to end (including export and lowering) the times are 0.1179 / 0.0691 / 1.292
 
 ## Experiment 3: LATTICE reproduction
 
-Algorithms 1–3 from the LATTICE paper were turned into a runnable Python translation: a synthetic DAG of 15 commands and 5 buffers, with the on-chip capacities scaled down from Table II of the paper to L1 = 768, UB = 256, L0A–L0C = 128.
+Algorithms 1–3 from the LATTICE paper were turned into a runnable Python translation (the algorithms themselves are on the <I18nLink href="/planning/lattice/">LATTICE page</I18nLink>): a synthetic DAG of 15 commands and 5 buffers, with the on-chip capacities scaled down from Table II of the paper to L1 = 768, UB = 256, L0A–L0C = 128.
 
 ```text
 MPAS   logical peak 2048 → 1024 (halved)

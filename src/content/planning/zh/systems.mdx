@@ -53,7 +53,7 @@ CPE   在保持规划不变的前提下压缩 makespan
 
 第三阶段是契约的体现：任何顺序调整都必须保持 `P_mem = (x*, Λ*, E_reuse)` 不变——地址映射、驻留映射与复用约束一个都不能动。
 
-论文报告的结果：相对最强外部方法，峰值内存 / 额外 DDR 流量 / 换出次数 / makespan 分别降低 **18.3% / 20.4% / 14.1% / 16.3%**，CPE 再降 **12.1%**。本工作区对这个算法做过一个 15 条命令合成实例的复现，见 <I18nLink href="/planning/bench/">Benchmarks</I18nLink>。
+论文报告的结果：相对最强外部方法，峰值内存 / 额外 DDR 流量 / 换出次数 / makespan 分别降低 **18.3% / 20.4% / 14.1% / 16.3%**，CPE 再降 **12.1%**。MPAS 的排序键、DLR 的牺牲者策略与 CPE 的接受条件见 <I18nLink href="/planning/lattice/">LATTICE 专页</I18nLink>；本工作区对该算法的 15 条命令复现见 <I18nLink href="/planning/bench/">Benchmarks</I18nLink>。
 
 ## Cerebras / wafer-scale：没有 malloc 的地方
 
