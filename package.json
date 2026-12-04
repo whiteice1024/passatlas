@@ -13,6 +13,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "check": "astro check",
+    "covers": "node scripts/gen-covers.mjs",
     "test:ir": "node scripts/test-ir.mjs"
   },
   "dependencies": {

@@ -1,0 +1,143 @@
+---
+title: Bufferization
+subtitle: The one-shot drop from tensor to memref
+summary: Tensors are immutable values; memrefs are writable buffers. Bufferization decides which buffer every tensor result lands in and where a copy is unavoidable — one-shot does it with a single whole-function analysis instead of a chain of partial passes.
+status: ready
+order: 3
+source: mlir/lib/Dialect/Bufferization/Transforms/OneShotAnalysis.cpp
+cover: covers/bufferize.svg
+updated: 2026-12-04
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## What problem does it solve
+
+Frontends and `linalg` compute on tensors. A tensor is immutable: `%1 = tensor.insert %f into %0[%i]` produces a new value, which keeps the semantics clean and lets tiling, fusion and padding rewrite the program freely.
+
+Machines have no notion of an immutable tensor. They have a writable block of memory, a set of addresses, and a rule about who may write it when. A memref is that rule.
+
+Lowering tensor IR to memref IR forces every tensor **result** to answer two questions:
+
+- Which buffer does it live in — a fresh allocation, or an operand's buffer?
+- If not an operand's, a copy has to be inserted right there.
+
+The naive answer is always correct: allocate a new buffer and copy. The price is that the chain fusion just built is chopped back into a sequence of memcpys. All of bufferization's difficulty is in **reusing an operand's buffer as often as possible while proving the reuse does not change meaning**.
+
+## Values become writable: DPS is the premise
+
+One-shot only works on ops in destination-passing style — the destination is already an SSA value handed to the op.
+
+```mlir
+// DPS: %dest is the destination, so buffer(%t1) may equal buffer(%dest)
+%t1 = tensor.insert %f into %dest[%idx] : tensor<4xf32>
+
+// not DPS: no operand carries a destination, so a fresh allocation is mandatory
+%t2 = tensor.generate { ... } : tensor<4xf32>
+```
+
+The `outs` operands of `linalg`, `tensor.insert` / `tensor.insert_slice` and `bufferization.alloc_tensor` are DPS; `tensor.generate` is not. This distinction decides which ops one-shot can bufferize in place, and it decides whether a new op in your dialect should carry a destination operand: an op without one always allocates when it is bufferized.
+
+## In-place is not just "the buffer is writable"
+
+Whether a tensor OpOperand may bufferize in place depends on three things:
+
+1. **Writability.** Is this buffer allowed to be written at all? Function arguments are writable by default unless annotated `bufferization.writable = false`; constants and the data behind `tensor.from_elements` are not.
+2. **Conflicts.** Writing in place must not clobber data someone still reads. The classic case is a read of a value after it was written (read-after-write, RaW); inside parallel regions the analysis also accounts for writes across iterations, controlled by `check-parallel-regions`.
+3. **The same-use exemption.** When the reading and writing operands of one op point at the same buffer — `linalg.generic` whose `ins` and `outs` happen to be the same value — that is the normal DPS shape, not a conflict. It holds only if the accesses do not overlap inside the op, which the op's `BufferizableOpInterface` implementation answers.
+
+A conflict is not an error, only a **cost**: one-shot allocates a buffer for that operand and inserts a copy. So "why is there an extra copy here" always has exactly two answers — not writable, or conflicting.
+
+## One analysis, one rewrite
+
+One-shot has two phases.
+
+**Phase one: analysis.** Over the whole function it walks SSA use-def chains, incrementally maintaining alias and equivalence sets, and decides in-place legality per tensor OpOperand. The analysis is greedy: **ops analysed earlier are more likely to get in-place**, so traversal order changes the result.
+
+| `analysis-heuristic` | Order | When to use |
+| --- | --- | --- |
+| `bottom-up` (default) | bottom to top | general |
+| `top-down` | top to bottom | protect upstream producers first |
+| `bottom-up-from-terminators` | reverse use-def from region terminators | loops: land yields and region iter_args on one buffer |
+| `fuzzer` | random, with `analysis-fuzzer-seed` | testing analysis stability |
+
+**Phase two: rewrite.** In-place operands are rewritten straight onto the operand's memref; out-of-place ones get `memref.alloc` + `memref.copy`. Where the boundary to non-bufferizable IR is crossed, `bufferization.to_tensor` / `to_buffer` are materialised.
+
+There is no "allocate first and guess later": the decisions rest on exact SSA information, not on an after-the-fact alias analysis.
+
+## One concrete rewrite
+
+```mlir
+// in: both ops want %0 as their destination, and %1 is still live at return
+%0 = tensor.empty() : tensor<4xf32>
+%1 = tensor.insert %f into %0[%c0] : tensor<4xf32>
+%2 = linalg.fill ins(%g : f32) outs(%0 : tensor<4xf32>) -> tensor<4xf32>
+return %1, %2 : tensor<4xf32>, tensor<4xf32>
+```
+
+`%1` writing in place over `%0` is fine (DPS, no conflict). If `fill` also went in place it would overwrite `%1`, which is returned. The analysis marks `%2` as conflicting, so it gets a buffer of its own (schematic; index computation elided):
+
+```mlir
+%buf0 = memref.alloc() : memref<4xf32>          // the buffer for %0
+memref.store %f, %buf0[%c0] : memref<4xf32>     // %1, in place
+%buf2 = memref.alloc() : memref<4xf32>          // %2 conflicts, fresh buffer
+linalg.fill ins(%g : f32) outs(%buf2 : memref<4xf32>)
+```
+
+Drop `%1` from the return and `fill` can reuse `%0` immediately: two allocations collapse into one and a copy disappears. This kind of folding is worth more than any packing algorithm on real workloads — in <I18nLink href="/planning/bench/">Benchmarks</I18nLink>, 64.86% / 25.93% / 28.26% of the peak reduction on three workloads happens entirely at this step, and the whole arena planner afterwards only gets the remainder.
+
+## The pass family
+
+Bufferization is not one pass but a group with distinct jobs, in execution order:
+
+| Stage | Pass | Job |
+| --- | --- | --- |
+| before | `-eliminate-empty-tensors` / `-empty-tensor-to-alloc-tensor` | follow use-def to replace `tensor.empty` with `extract_slice`, or with an `alloc_tensor` that really allocates |
+| main | `-one-shot-bufferize` | analyse and rewrite; tensor IR becomes memref IR |
+| deallocation | `-buffer-deallocation-pipeline` | `expand-realloc` → ownership-based dealloc → simplification → lower to `memref.dealloc` → CSE/canon |
+| allocation | `-buffer-hoisting` / `-buffer-loop-hoisting` / `-promote-buffers-to-stack` / `-optimize-allocation-liveness` | hoist allocations, move them out of loops, put small ones on the stack, move deallocs after the last use |
+| ABI | `-buffer-results-to-out-params` / `-drop-equivalent-buffer-results` | results become out params; drop results equivalent to a bbArg |
+
+One-shot **allocates but never deallocates**. Without `-buffer-deallocation-pipeline` the resulting memref IR leaks by construction.
+
+## Function boundaries and deallocation
+
+With `bufferize-function-boundaries=1`, one-shot also handles `func.func` / `return` / `call` under this contract:
+
+- function argument buffers are writable by default, with copies inserted at call sites where needed;
+- alias and equivalence information propagates along the call graph, so **callees are analysed and bufferized before callers**;
+- consequently **recursive or circular call graphs are unsupported**, as are external functions that return a tensor, and functions with multiple blocks or multiple returns.
+
+On the deallocation side, `ownership-based-buffer-deallocation` enforces the ABI: passing a memref never takes ownership, returning one always transfers it, and a function must not return a buffer sharing its base with an argument (it inserts `clone` where needed). Private functions may opt out with `private-function-dynamic-ownership`, which adds an ownership argument instead of cloning.
+
+## Costs and pitfalls
+
+- **Greedy is not optimal.** Change the analysis order and the in-place rate changes; the only way to explain "why the copy" is `test-analysis-only=1 print-conflicts=1`.
+- **Analysis is per function.** Cross-function precision rests entirely on callees already being bufferized, so the pass order is not optional.
+- **`allow-unknown-ops=1` has consequences.** Unknown ops get wrapped in `to_buffer` / `to_tensor`, layouts cannot be inferred, and types fall back to fully dynamic layout maps; `unknown-type-conversion` changes that default.
+- **Layout is a separate decision.** `infer-layout-map` gives more precise but less predictable results; `identity-layout-map` is predictable at the price of extra casts and copies. `buffer-alignment` defaults to 64 bytes.
+- **Partial bufferization is one-way.** You may run one-shot first and feed the leftovers to older passes; the reverse is not supported.
+
+## Where it sits in the pipeline
+
+```text
+linalg / tensor
+  → one-shot-bufferize
+  → memref / scf / vector
+  → LLVM dialect
+```
+
+It stands exactly on the border: tiling, fusion and vectorization must finish **before** it, because once bufferized the tensor abstraction is gone; hoisting, loop hoisting and dealloc run **after** it. In the <I18nLink href="/mlir/overview/">MLIR overview</I18nLink> this is a single arrow; all of the work lives underneath that arrow.
+
+## Run it yourself
+
+```bash
+# analysis only, no rewrite: every operand's in-place/copy decision is annotated on the IR
+mlir-opt in.mlir --one-shot-bufferize="test-analysis-only=1 print-conflicts=1"
+
+# the real drop, with deallocation
+mlir-opt in.mlir --one-shot-bufferize="bufferize-function-boundaries=1" \
+                 --buffer-deallocation-pipeline
+```
+
+Try it on a small `linalg` function with two writes. Run `test-analysis-only` first and see which write the analysis calls a conflict; then delete that result from the return and run again — one allocation disappears.

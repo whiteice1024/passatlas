@@ -34,6 +34,7 @@ npm run dev        # http://localhost:4321
 npm run build      # static output in dist/
 npm run preview    # serve dist/ locally
 npm run check      # astro check (TypeScript + templates)
+npm run covers     # regenerate every page cover from one template
 npm run test:ir    # IR parser + CFG layout + i18n assertions (Node runs the .ts directly)
 ```
 
@@ -230,6 +231,11 @@ updated: 2026-11-01
   Loop / CodeGen). The pipeline map links a node automatically when its `name` (or explicit
   `page`) matches the new content slug; nodes without a page stay grey. If the pass is not on the
   map yet, add a `PipelinePass` rather than creating a separate list.
+- **Every page needs a cover image.** Set `cover: covers/<id>.svg` in both locales' frontmatter
+  and generate it with `npm run covers`; never hand-draw one. The generator
+  (`scripts/gen-covers.mjs`) holds the only copy of the layout, so all covers stay on one grid,
+  one type scale and one palette. `cover` is required by the content schema — a page without it
+  fails the build.
 - `src/data/pass-registry.ts` is a generated snapshot of the pinned LLVM version's
   `PassRegistry.def`. It powers the collapsed “full registry” under the map. Do not hand-edit it
   unless the pinned LLVM commit moves; regenerate it from the source file instead.
@@ -237,6 +243,7 @@ updated: 2026-11-01
 ### 5.3 Definition of done
 
 - [ ] `npm run build` passes, page appears under `/passes/<id>/` and `/en/passes/<id>/`
+- [ ] `npm run covers` generated `public/covers/<id>.svg` and left every other cover byte-identical
 - [ ] local review server is running and the URLs are reported (see §11)
 - [ ] animation has ≥ 2 steps, each step's IR is valid-looking LLVM (opaque `ptr`, `phi`, …)
 - [ ] from `stack-slot-coloring` onward, every step has exactly one `cursor` and a `state`

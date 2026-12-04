@@ -1,5 +1,6 @@
 ---
 import BaseLayout from './BaseLayout.astro';
+import CoverFigure from '../components/CoverFigure.astro';
 import type { Locale } from '../i18n/config';
 import { t } from '../i18n/ui';
 import { mlirSlug, type MlirEntry } from '../lib/mlir';
@@ -16,13 +17,13 @@ interface Props {
 }
 
 const { entry, locale, index, prev, next, pages } = Astro.props;
-const { title, subtitle, summary, source } = entry.data;
+const { title, subtitle, summary, source, cover } = entry.data;
 const slug = mlirSlug(entry);
 const editUrl = `${site.github}/blob/main/src/content/mlir/${entry.id}.mdx`;
 const others = pages.filter((item) => mlirSlug(item) !== slug);
 ---
 
-<BaseLayout title={`${title} · ${subtitle}`} description={summary} locale={locale}>
+<BaseLayout title={`${title} · ${subtitle}`} description={summary} locale={locale} image={cover}>
   <article class="mlir">
     <div class="container">
       <nav class="crumbs" aria-label={t(locale, 'mlir.detail.crumbs')}>
@@ -41,6 +42,12 @@ const others = pages.filter((item) => mlirSlug(item) !== slug);
         <p class="mlir__sub">{subtitle}</p>
         <p class="lead mlir__summary">{summary}</p>
       </header>
+
+      {
+        cover && (
+          <CoverFigure src={cover} alt={t(locale, 'mlir.detail.coverAlt', { title })} />
+        )
+      }
 
       <div class="prose mlir__body">
         <slot />

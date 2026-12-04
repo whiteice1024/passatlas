@@ -14,6 +14,8 @@ interface Props {
   noindex?: boolean;
   /** 由页面显式传入；不传时从 URL 推断 */
   locale?: Locale;
+  /** public/ 下的社交卡片图，如 covers/mem2reg.svg；同时用于 og:image 与 twitter:image */
+  image?: string;
 }
 
 const {
@@ -21,6 +23,7 @@ const {
   description,
   noindex = false,
   locale: explicitLocale,
+  image,
 } = Astro.props;
 
 const locale = explicitLocale ?? getLocaleFromPath(Astro.url.pathname);
@@ -28,6 +31,7 @@ const meta = localeMeta[locale];
 const descriptionText = description ?? siteDescription(locale);
 const fullTitle = title ? `${title} · ${site.name}` : siteTitle(locale);
 const canonical = new URL(Astro.url.pathname, Astro.site ?? Astro.url.origin);
+const imageUrl = image ? new URL(url(image), Astro.site ?? Astro.url.origin).href : undefined;
 
 // 同一页面在其它语言下的地址：去掉 base 与语言前缀，再换成目标语言
 const alternatePath = pathWithoutLocaleUrl(Astro.url.pathname);
@@ -66,7 +70,9 @@ const otherMetas = alternates.filter((item) => item.locale !== locale);
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={descriptionText} />
     <meta property="og:url" content={canonical.href} />
-    <meta name="twitter:card" content="summary" />
+    {imageUrl ? <meta property="og:image" content={imageUrl} /> : null}
+    {imageUrl ? <meta name="twitter:image" content={imageUrl} /> : null}
+    <meta name="twitter:card" content={imageUrl ? 'summary_large_image' : 'summary'} />
     <meta name="twitter:title" content={fullTitle} />
     <meta name="twitter:description" content={descriptionText} />
   </head>

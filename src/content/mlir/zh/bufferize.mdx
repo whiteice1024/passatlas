@@ -1,0 +1,143 @@
+---
+title: Bufferization
+subtitle: tensor 到 memref 的一次性下降
+summary: tensor 是值语义、不可变，memref 是可写缓冲区。bufferization 要回答每个 tensor 结果落在哪块 buffer、什么时候不得不复制；one-shot 用一次全局分析替掉从前那一串 partial pass。
+status: ready
+order: 3
+source: mlir/lib/Dialect/Bufferization/Transforms/OneShotAnalysis.cpp
+cover: covers/bufferize.svg
+updated: 2026-12-04
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## 它解决什么问题
+
+前端和 `linalg` 在 tensor 上算：tensor 不可变，`%1 = tensor.insert %f into %0[%i]` 产出一个新值，语义干净，tiling、fusion、tile-and-pad 才可以随便重写。
+
+机器没有「不可变张量」这回事。它只有一块可写内存、一组地址、和一条「谁能在什么时候写它」的约定。memref 就是这条约定。
+
+把 tensor IR 降成 memref IR 时，每个 tensor **结果**都要回答两个问题：
+
+- 它落在哪块 buffer 上——新分配一块，还是复用某个操作数的？
+- 如果不是复用，就得在这里插一次 copy。
+
+最朴素的答案永远正确：每个结果都新分配、都 copy。代价是把 fusion 好不容易拼起来的一条链重新拆成一段段 memcpy。bufferization 的全部技术难度，就是**尽量复用操作数的 buffer，同时证明复用不改变程序含义**。
+
+## 值语义变可写：DPS 是前提
+
+one-shot 只对 destination-passing style 的 op 有效——目的地本身就以 SSA 值的形式传进来了。
+
+```mlir
+// DPS：%dest 就是目的地，buffer(%t1) 可以等于 buffer(%dest)
+%t1 = tensor.insert %f into %dest[%idx] : tensor<4xf32>
+
+// 不是 DPS：没有任何操作数携带目的地，只能新分配
+%t2 = tensor.generate { ... } : tensor<4xf32>
+```
+
+`linalg` 的 `outs` 操作数、`tensor.insert` / `tensor.insert_slice`、`bufferization.alloc_tensor` 都是 DPS；`tensor.generate` 不是。这条区分决定了 one-shot 能就地化哪些 op，也决定了你给方言加新 op 时该不该带 destination operand——没有 destination 的 op 在 bufferize 时必然产生一次分配。
+
+## 就地化不是「能写就写」
+
+一个 tensor OpOperand 能否就地 bufferize，取决于三件事：
+
+1. **可写性（writability）**。这块 buffer 允不允许被写。函数实参默认可写，除非标了 `bufferization.writable = false`；常量与 `tensor.from_elements` 背后的数据不可写。
+2. **冲突（conflict）**。就地写会覆盖别人还要读的数据，就冲突。最典型的是写入之后再读同一个值（read-after-write，RaW）；并行 region 里还要考虑跨迭代的写，由 `check-parallel-regions` 控制。
+3. **同一 use 的豁免**。同一个 op 的读操作数与写操作数指向同一块 buffer（`linalg.generic` 的 `ins` 与 `outs` 恰好同源就是这种形态）不算冲突——前提是读写在该 op 内部不重叠，这由 op 自己的 `BufferizableOpInterface` 实现回答。
+
+冲突不是错误，只是**代价**：one-shot 给这个 operand 新分配一块 buffer，再插一次 copy。所以「为什么这里多了一次复制」永远只有两个答案——不可写，或者有冲突。
+
+## 一次分析，一次重写
+
+one-shot 分成两个阶段。
+
+**阶段一：分析。** 在整个函数上沿 SSA use-def 链增量维护 alias set 与 equivalence set，对每个 tensor OpOperand 判定就地是否合法。分析是贪心的：**先被分析的 op 更容易拿到就地资格**，所以遍历顺序会改变结果。
+
+| `analysis-heuristic` | 顺序 | 什么时候用 |
+| --- | --- | --- |
+| `bottom-up`（默认） | 从下往上 | 通用 |
+| `top-down` | 从上往下 | 想优先保住上游 producer |
+| `bottom-up-from-terminators` | 从 region terminator 逆 use-def 走 | 循环：让 yield 与 region iter_arg 落到同一块 buffer |
+| `fuzzer` | 随机，配 `analysis-fuzzer-seed` | 测试分析的稳定性 |
+
+**阶段二：重写。** 按结论改写：就地的地方把 tensor 直接换成操作数那块 memref；非就地的地方插 `memref.alloc` + `memref.copy`。必要时在边界生成 `bufferization.to_tensor` / `to_buffer`。
+
+这套做法没有「先随便分配再回头猜」的环节：分析用的就是精确的 SSA 信息，而不是事后一遍别名分析。
+
+## 一个具体的改写
+
+```mlir
+// in：两个 op 都想把 %0 当目的地，而 %1 在 return 时还活着
+%0 = tensor.empty() : tensor<4xf32>
+%1 = tensor.insert %f into %0[%c0] : tensor<4xf32>
+%2 = linalg.fill ins(%g : f32) outs(%0 : tensor<4xf32>) -> tensor<4xf32>
+return %1, %2 : tensor<4xf32>, tensor<4xf32>
+```
+
+`%1` 就地写在 `%0` 的 buffer 上没问题（DPS、无冲突）；`fill` 若也就地，就会把 `%1` 的结果覆盖掉，而 `%1` 是返回值。分析判定 `%2` 冲突，只能另起一块（示意，省略 index 计算）：
+
+```mlir
+%buf0 = memref.alloc() : memref<4xf32>          // %0 的 buffer
+memref.store %f, %buf0[%c0] : memref<4xf32>     // %1 就地写入
+%buf2 = memref.alloc() : memref<4xf32>          // %2 冲突，新分配
+linalg.fill ins(%g : f32) outs(%buf2 : memref<4xf32>)
+```
+
+把 `return` 里的 `%1` 去掉，`fill` 立刻能复用 `%0`，两块 alloc 合成一块，一次 copy 省掉。这类「就近折叠」在真实负载上比任何装箱算法都值钱：站里 <I18nLink href="/planning/bench/">Benchmarks</I18nLink> 三个负载的峰值下降有 64.86% / 25.93% / 28.26% 全部发生在这一步，而后面整个 arena 规划只吃到剩下那段。
+
+## pass 家族
+
+bufferization 不是单个 pass，是一组分工明确的 pass，按执行顺序排：
+
+| 阶段 | pass | 干什么 |
+| --- | --- | --- |
+| 前置 | `-eliminate-empty-tensors` / `-empty-tensor-to-alloc-tensor` | 沿 use-def 把 `tensor.empty` 换成 `extract_slice`，或换成会真的分配的 `alloc_tensor` |
+| 主体 | `-one-shot-bufferize` | 分析 + 重写，tensor IR 变 memref IR |
+| 释放 | `-buffer-deallocation-pipeline` | `expand-realloc` → ownership-based dealloc → 化简 → 降到 `memref.dealloc` → CSE/canon |
+| 分配优化 | `-buffer-hoisting` / `-buffer-loop-hoisting` / `-promote-buffers-to-stack` / `-optimize-allocation-liveness` | 分配上提、移出循环、小分配进栈、dealloc 挪到最后一次使用之后 |
+| 边界 ABI | `-buffer-results-to-out-params` / `-drop-equivalent-buffer-results` | 返回值改出参；删掉与 bbArg 等价的返回值 |
+
+one-shot 自己**只分配、不释放**。不接 `-buffer-deallocation-pipeline`，跑出来的 memref IR 就是稳定泄漏。
+
+## 函数边界与释放
+
+打开 `bufferize-function-boundaries=1` 后，one-shot 还要处理 `func.func` / `return` / `call`，契约是：
+
+- 函数实参的 buffer 默认可写，调用点必要时插 copy；
+- alias 与 equivalence 沿调用图传播，所以**被调用的函数先分析、先 bufferize**；
+- 因此**递归与循环调用图目前不支持**，无函数体却返回 tensor 的外部函数也不支持，多 block 或多 return 的函数同样不支持。
+
+释放侧对应 `ownership-based-buffer-deallocation`：传参不接管所有权，返回值把所有权交给调用者，函数不得返回与实参同源的 buffer（必要时插 `clone`）。这条 ABI 不满足时，pass 会加 `bufferization.clone` 修正；私有函数可以用 `private-function-dynamic-ownership` 绕过 ABI，少插几次 clone。
+
+## 代价与坑
+
+- **贪心不是最优。** 同一段 IR 换个分析顺序，就地率会变；想解释「为什么这里复制了」，只有 `test-analysis-only=1 print-conflicts=1` 能给出答案。
+- **分析是 per-function 的。** 跨函数的精度完全依赖「callee 已经 bufferize 完」这个前提，所以 pass 顺序不能乱。
+- **`allow-unknown-ops=1` 有后座力。** 不认识的操作会在边界被包上 `to_buffer` / `to_tensor`，布局推不出来，默认退到 fully dynamic layout map；`unknown-type-conversion` 可以改这个默认。
+- **布局是独立的决策。** `infer-layout-map` 让结果更精确但更难预测，`identity-layout-map` 更好预测但会多插 cast 和 copy；`buffer-alignment` 默认 64 字节。
+- **partial bufferization 是单行道。** 可以先跑 one-shot，再对残余 IR 用老 pass；反过来不行。
+
+## 在管线里的位置
+
+```text
+linalg / tensor
+  → one-shot-bufferize
+  → memref / scf / vector
+  → LLVM dialect
+```
+
+它站在 tensor 域和 memref 域的交界上：tiling、fusion、向量化这些变换要在它**之前**做完，因为一旦 bufferize，tensor 那层抽象就没了；分配上提、循环提升、dealloc 这些优化在它**之后**。这条分界线在 <I18nLink href="/mlir/overview/">MLIR 总览</I18nLink> 里只是一行箭头，真正的工作量全在箭头下面。
+
+## 自己跑一遍
+
+```bash
+# 只看分析，不改 IR：每个 operand 为什么就地、为什么复制，都标在 IR 上
+mlir-opt in.mlir --one-shot-bufferize="test-analysis-only=1 print-conflicts=1"
+
+# 真正下降，并补上释放
+mlir-opt in.mlir --one-shot-bufferize="bufferize-function-boundaries=1" \
+                 --buffer-deallocation-pipeline
+```
+
+拿一段带两次写入的 `linalg` IR 试：第一次跑 `test-analysis-only`，看分析把哪次写入判成冲突；再把那个结果从返回值里删掉，重跑一遍，分配数会少一块。

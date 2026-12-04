@@ -1,5 +1,6 @@
 ---
 import BaseLayout from './BaseLayout.astro';
+import CoverFigure from '../components/CoverFigure.astro';
 import StepPlayer from '../components/StepPlayer';
 import CFGViewer from '../components/CFGViewer';
 import PipelineStrip from '../components/PipelineStrip.astro';
@@ -22,7 +23,7 @@ interface Props {
 }
 
 const { pass, locale, prev, next } = Astro.props;
-const { title, summary, category, stage, tags, demo, cfg, source } = pass.data;
+const { title, summary, category, stage, tags, demo, cfg, source, cover } = pass.data;
 const categoryMeta = categories[category];
 const difficulty = pass.data.difficulty;
 const demoData = getDemo(demo, locale);
@@ -41,7 +42,7 @@ const passAnalyses = analysesForPassSlug(slug);
 const atlasHref = url('/passes/', locale);
 ---
 
-<BaseLayout title={title} description={summary} locale={locale}>
+<BaseLayout title={title} description={summary} locale={locale} image={cover}>
   <article class={`pass cat-${category}`}>
     <div class="container">
       {/* 页面最开头：直接跳到图鉴里这个 pass 出现的管线阶段与它依赖的分析 */}
@@ -119,6 +120,12 @@ const atlasHref = url('/passes/', locale);
           )
         }
       </header>
+
+      {
+        cover && (
+          <CoverFigure src={cover} alt={t(locale, 'pass.coverAlt', { title })} />
+        )
+      }
 
       {
         demoData && (

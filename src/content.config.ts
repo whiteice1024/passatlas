@@ -22,6 +22,11 @@ const passSchema = z.object({
   order: z.number().default(100),
   /** 该 pass 出现在哪些优化级别里 */
   stage: z.array(z.enum(['-O0', '-O1', '-O2', '-O3', '-Os'])).default([]),
+  /**
+   * 封面图：scripts/gen-covers.mjs 按统一版式生成的 SVG，路径固定为 covers/<slug>.svg。
+   * 必填——新增一篇 pass 就必须有一张同版式的封面，否则构建直接失败。
+   */
+  cover: z.string(),
   tags: z.array(z.string()).default([]),
   /** src/demos/registry.ts 里的演示 id */
   demo: z.string().optional(),
@@ -79,6 +84,8 @@ const mlirSchema = z.object({
   order: z.number().default(100),
   /** llvm-project 内的源码路径；下游实现留空，在正文里给链接 */
   source: z.string().optional(),
+  /** 封面图，与 pass 页同一版式；由 scripts/gen-covers.mjs 生成 */
+  cover: z.string().optional(),
   updated: z.coerce.date().optional(),
 });
 
