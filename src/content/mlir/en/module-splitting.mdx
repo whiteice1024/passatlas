@@ -3,10 +3,12 @@ title: Module Splitting
 subtitle: Split weights at compile time
 summary: Most of a large model’s size is constant weights. Move the constant globals out of the code module into constants-only modules, compile and link them separately, and both the compiler and the device can cope.
 status: ready
-order: 2
+order: 3
 cover: covers/mlir-module-splitting.svg
-updated: 2026-12-02
+updated: 2026-12-04
 ---
+
+import I18nLink from '../../../components/I18nLink.astro';
 
 ## What problem does it solve
 
@@ -17,6 +19,8 @@ Keeping weights inline in the IR costs three things:
 - **Deployment**: device memory cannot hold the whole model, so parts must load on demand.
 
 Module splitting only fixes the structural part: constants and code become separate compilation units, which is what makes the other two tractable.
+
+It sits at the very end of the chain: the tensors are already bufferized and linalg is already lowered to the LLVM dialect; the only question left is which compilation unit each `llvm.mlir.global` belongs to.
 
 ## The upstream foundation
 
@@ -47,6 +51,11 @@ The implementation in Qualcomm’s `hexagon-mlir` is `--lower-constants-separate
 - Link order is fixed: build the constant `.so` files first, then link the main `.so` against them with `-L/-l`.
 - Symbols must be globally unique across constant `.so` files, or linking collides.
 - Do not size these modules with `int`: anything above 2 GB overflows.
+
+## Related
+
+- <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink>: before a constant can become an `llvm.mlir.global`, the tensor has to become a memref.
+- <I18nLink href="/planning/constants/">Constants</I18nLink>: the same problem seen from memory planning — a constant lives for the whole program, so it can never be reused, which is exactly why it has to move out.
 
 ## Run it yourself
 

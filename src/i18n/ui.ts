@@ -194,11 +194,11 @@ const zh = {
 
   'mlir.metaTitle': 'MLIR 版块',
   'mlir.metaDescription':
-    'MLIR 的多级 IR、方言与 pass 管线，以及编译期常量分离（Module Splitting）。',
+    'MLIR 的多级 IR、方言与 pass 管线，tensor 到 memref 的 bufferization，以及编译期常量分离（Module Splitting）。',
   'mlir.eyebrow': 'MLIR',
-  'mlir.heading': '多级 IR 与常量分离',
+  'mlir.heading': '多级 IR 与下降链',
   'mlir.lead':
-    'MLIR 把「在哪一层做优化」变成可选：同一套基础设施上，从 linalg 逐层下降到 LLVM dialect。这里记录它的结构，以及大模型时代绕不开的一个问题——权重怎么从代码里拆出去。',
+    'MLIR 把「在哪一层做优化」变成可选：同一套基础设施上，从 linalg 逐层下降到 LLVM dialect。这一版块的三页走同一条线——结构、tensor 到 memref 的下降，以及权重怎么从代码里拆出去。',
   'mlir.count': '共 {count} 篇',
   'mlir.detail.crumbs': '面包屑',
   'mlir.detail.eyebrow': 'MLIR · {index}',
@@ -575,11 +575,11 @@ const en: Messages = {
 
   'mlir.metaTitle': 'MLIR',
   'mlir.metaDescription':
-    'MLIR multi-level IR, dialects and pass pipelines, plus compile-time constant splitting (module splitting).',
+    'MLIR multi-level IR, dialects and pass pipelines, tensor-to-memref bufferization, and compile-time constant splitting (module splitting).',
   'mlir.eyebrow': 'MLIR',
-  'mlir.heading': 'Multi-level IR, split weights',
+  'mlir.heading': 'Multi-level IR and the lowering chain',
   'mlir.lead':
-    'MLIR turns “which level should optimise this?” into a choice: one infrastructure, lowered step by step from linalg down to the LLVM dialect. This section covers that structure, plus a problem large models cannot avoid — getting the weights out of the code.',
+    'MLIR turns “which level should optimise this?” into a choice: one infrastructure, lowered step by step from linalg down to the LLVM dialect. The three pages here form one line — the structure, the tensor-to-memref drop, and how the weights leave the code.',
   'mlir.count': '{count} pages',
   'mlir.detail.crumbs': 'Breadcrumbs',
   'mlir.detail.eyebrow': 'MLIR · {index}',

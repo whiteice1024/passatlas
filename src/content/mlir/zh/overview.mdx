@@ -5,8 +5,10 @@ summary: MLIR 把不同抽象层级放进同一套基础设施：linalg 描述�
 status: ready
 order: 1
 cover: covers/mlir-overview.svg
-updated: 2026-12-02
+updated: 2026-12-04
 ---
+
+import I18nLink from '../../../components/I18nLink.astro';
 
 ## 它解决什么问题
 
@@ -33,6 +35,20 @@ linalg / tensor
 ## Pass 管线怎么组织
 
 PassManager 可以嵌套在任意 op 上（module → func → …），所以「模块级分析 + 函数级改写」能放进同一次运行。`mlir-opt` 负责跑 pass，`mlir-translate` 负责把 LLVM dialect 变成 LLVM IR。
+
+## 代价与坑
+
+- **层级越多，责任越模糊。** 同一个优化在 tensor 域和 memref 域都能写，收益与代价却不一样；能放在高层做的，拖到低层往往已经晚了。
+- **方言爆炸。** 每个团队一套 dialect 时，`ConversionTarget` 的合法组合是平方级增长，`--convert-*` 的排列顺序会变成真正的设计问题。
+- **跨层调试。** 一个数值不对，可能来自 linalg 的 tiling、bufferization 的 alias 决策，或者 vector 的 mask；`-mlir-print-ir-after-all` 是唯一能把层与层对上的工具。
+- **分析不能跨层复用。** tensor 域上的别名结论到 memref 域未必成立，反过来也一样。
+
+## 往下一层
+
+这个版块的三页是一条线，读完这页可以顺着走：
+
+- <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink> —— 链条中心：tensor 的值语义在那里变成 memref 缓冲区，一次分析决定每个结果是就地复用还是新分配。下降图里它是唯一一处「不改就过不去」的边界：之前的变换在 tensor 上做，之后只能对着 buffer 做。
+- <I18nLink href="/mlir/module-splitting/">Module Splitting</I18nLink> —— 链尾的分叉：`llvm.mlir.global` 里的常量权重被拆成独立编译单元，编译器和设备才吃得下。
 
 ## 自己跑一遍
 

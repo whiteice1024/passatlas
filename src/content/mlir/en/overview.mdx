@@ -5,8 +5,10 @@ summary: "MLIR puts several abstraction levels on one infrastructure: linalg des
 status: ready
 order: 1
 cover: covers/mlir-overview.svg
-updated: 2026-12-02
+updated: 2026-12-04
 ---
+
+import I18nLink from '../../../components/I18nLink.astro';
 
 ## What problem does it solve
 
@@ -33,6 +35,20 @@ Cross-dialect conversion is usually assembled from `ConversionTarget`, `TypeConv
 ## How the pass pipeline is organised
 
 A PassManager can nest on any op (module → func → …), so module-level analysis and function-level rewriting can share one run. `mlir-opt` runs passes, and `mlir-translate` turns the LLVM dialect into LLVM IR.
+
+## Costs and pitfalls
+
+- **More levels, blurrier responsibility.** The same optimisation can be written on tensors or on memrefs, at different cost; what can be done high up is usually too late further down.
+- **Dialect sprawl.** With one dialect per team, legal `ConversionTarget` combinations grow quadratically and the ordering of `--convert-*` bundles becomes a real design question.
+- **Cross-layer debugging.** A wrong number may come from linalg tiling, a bufferization alias decision, or a vector mask; `-mlir-print-ir-after-all` is the only tool that lines the layers up.
+- **Analyses do not travel across levels.** Alias facts that hold on tensors need not hold on memrefs, and vice versa.
+
+## Down one level
+
+The three pages in this section form one line:
+
+- <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink> — the centre: tensor values become memref buffers there, and a single analysis decides, per result, whether to reuse a buffer in place or allocate. In the lowering chain it is the one boundary you cannot skip: everything before it is written on tensors, everything after it on buffers.
+- <I18nLink href="/mlir/module-splitting/">Module Splitting</I18nLink> — the fork at the end: constant weights inside `llvm.mlir.global` are moved into separate compilation units so compilers and devices can cope.
 
 ## Run it yourself
 

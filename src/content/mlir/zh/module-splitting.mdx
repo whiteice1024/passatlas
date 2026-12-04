@@ -3,10 +3,12 @@ title: Module Splitting
 subtitle: 编译期分离权重
 summary: 大模型绝大部分体积是常量权重。把常量 global 从代码模块剥离到独立的 constants-only 模块，分别编译、分别链接，编译器才吃得下，设备也才能分段加载。
 status: ready
-order: 2
+order: 3
 cover: covers/mlir-module-splitting.svg
-updated: 2026-12-02
+updated: 2026-12-04
 ---
+
+import I18nLink from '../../../components/I18nLink.astro';
 
 ## 它解决什么问题
 
@@ -17,6 +19,8 @@ updated: 2026-12-02
 - **部署**：设备内存放不下整个模型，需要按需加载。
 
 Module Splitting 只解决结构问题：让常量和代码成为不同的编译单元，上面三笔账才有得谈。
+
+它站在整条链的末端：tensor 已经 bufferize、linalg 已经降到 LLVM dialect 之后，剩下的问题只是「这些 `llvm.mlir.global` 放哪个编译单元」。
 
 ## 上游的地基
 
@@ -47,6 +51,11 @@ Qualcomm 在 `hexagon-mlir` 里的实现是 `--lower-constants-separately`：
 - 链接顺序固定：常量 `.so` 先产出，主 `.so` 再用 `-L/-l` 依赖它们。
 - 多个常量 `.so` 之间的符号必须全局唯一，否则链接冲突。
 - 尺寸计算别用 `int`：超过 2 GB 会溢出。
+
+## 相关
+
+- <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink>：常量变成 `llvm.mlir.global` 之前，tensor 必须先变成 memref。
+- <I18nLink href="/planning/constants/">Constants</I18nLink>：同一件事在内存规划版块里的另一面——常量常驻整个生命周期，任何复用都不可能，所以才要拆出去。
 
 ## 自己跑一遍
 
