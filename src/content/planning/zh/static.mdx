@@ -4,6 +4,7 @@ subtitle: 编译期把 offset 算死
 summary: Glow 用调度器塑造生命周期、用三策略 FFD 打包，最后把 offset 写进 RuntimeBundle；TFLite 与 ExecuTorch 在固定 arena 里做 greedy best-fit；Sekiyama 和 Levental 则先用一次 profiling 补上静态分析看不到的生命周期。它们都没有追求最优解，追求的是「运行时零分配」。
 status: ready
 order: 3
+cover: covers/planning-static.svg
 sources:
   - label: Glow 2018 · Compiler Design for Distributed Heterogeneous Systems (arXiv:1805.00907)
     href: https://arxiv.org/abs/1805.00907

@@ -4,6 +4,7 @@ subtitle: 请求级生命周期与分页
 summary: KV cache 是内存规划在 serving 侧的另一面：它不是一张编译期定死的激活图，而是每个请求随 token 增长、随请求结束释放的一等内存对象。PagedAttention 把连续分配换成固定大小的块表，把碎片压到近零；前缀共享、抢占与分层放置则是这块内存上的规划决策。
 status: ready
 order: 6
+cover: covers/planning-kv-cache.svg
 sources:
   - label: PagedAttention / vLLM · Efficient Memory Management for Large Language Model Serving with PagedAttention (arXiv:2309.06180)
     href: https://arxiv.org/abs/2309.06180

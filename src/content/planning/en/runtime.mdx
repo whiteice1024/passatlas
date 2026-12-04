@@ -4,6 +4,7 @@ subtitle: Queue progress as the reclaim clock
 summary: "Dynamic sizes, backend workspace and asynchronous execution defeat compile-time computation, so the offset is left to runtime: allocation and release are bound to the device queue timeline, and whether a block can be reused with zero synchronisation is decided by whether its death frontier is dominated. The ringbuffer is not a circular array but a multi-axis vector clock."
 status: ready
 order: 5
+cover: covers/planning-runtime.svg
 sources:
   - label: IREE · Stream dialect Transforms (refine-usage / reuse-allocations / emplace-transients)
     href: https://github.com/iree-org/iree/tree/main/compiler/src/iree/compiler/Dialect/Stream/Transforms

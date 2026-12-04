@@ -4,6 +4,7 @@ subtitle: 张量 offset 与 ringbuffer
 summary: 内存规划把张量生命周期变成地址空间上的装箱：时间不重叠的张量共用同一段 offset。IREE 在编译期用 Stream pass 做精确复用，在运行时用 queue-ordered 分配和 death frontier 池保证复用安全。
 status: ready
 order: 1
+cover: covers/iree-memory-planning.svg
 updated: 2026-12-03
 ---
 

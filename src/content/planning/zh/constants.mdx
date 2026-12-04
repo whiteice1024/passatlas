@@ -4,6 +4,7 @@ subtitle: 规划管不到的 99%
 summary: 内存规划只装激活；权重是只读、全程驻留的常量，生命周期与整个程序重叠，任何复用都不可能。Qualcomm 在 LLVM 2025 的分享说大模型 99% 的内存足迹来自常量参数，于是工程上换另一套手段：常量独立成区、打包成一段 backing storage、再按 500MB 切分成可独立加载的模块。
 status: ready
 order: 9
+cover: covers/planning-constants.svg
 sources:
   - label: Slama & Baskaran · Accelerating ML on Hexagon（2025 LLVM Developers' Meeting，2025-10-28）
     href: https://llvm.org/devmtg/2025-10/

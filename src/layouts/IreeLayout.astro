@@ -1,5 +1,6 @@
 ---
 import BaseLayout from './BaseLayout.astro';
+import CoverFigure from '../components/CoverFigure.astro';
 import type { Locale } from '../i18n/config';
 import { t } from '../i18n/ui';
 import { ireeSlug, type IreeEntry } from '../lib/iree';
@@ -16,14 +17,14 @@ interface Props {
 }
 
 const { entry, locale, index, prev, next, pages } = Astro.props;
-const { title, subtitle, summary, source } = entry.data;
+const { title, subtitle, summary, source, cover } = entry.data;
 const slug = ireeSlug(entry);
 const editUrl = `${site.github}/blob/main/src/content/iree/${entry.id}.mdx`;
 const sourceUrl = source ? `https://github.com/iree-org/iree/blob/main/${source}` : undefined;
 const others = pages.filter((item) => ireeSlug(item) !== slug);
 ---
 
-<BaseLayout title={`${title} · ${subtitle}`} description={summary} locale={locale}>
+<BaseLayout title={`${title} · ${subtitle}`} description={summary} locale={locale} image={cover}>
   <article class="iree">
     <div class="container">
       <nav class="crumbs" aria-label={t(locale, 'iree.detail.crumbs')}>
@@ -42,6 +43,12 @@ const others = pages.filter((item) => ireeSlug(item) !== slug);
         <p class="iree__sub">{subtitle}</p>
         <p class="lead iree__summary">{summary}</p>
       </header>
+
+      {
+        cover && (
+          <CoverFigure src={cover} alt={t(locale, 'iree.detail.coverAlt', { title })} />
+        )
+      }
 
       <div class="prose iree__body">
         <slot />

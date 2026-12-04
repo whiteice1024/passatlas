@@ -85,7 +85,7 @@ const mlirSchema = z.object({
   /** llvm-project 内的源码路径；下游实现留空，在正文里给链接 */
   source: z.string().optional(),
   /** 封面图，与 pass 页同一版式；由 scripts/gen-covers.mjs 生成 */
-  cover: z.string().optional(),
+  cover: z.string(),
   updated: z.coerce.date().optional(),
 });
 
@@ -110,6 +110,8 @@ const ireeSchema = z.object({
   order: z.number().default(100),
   /** 相关源码路径（下游仓库），正文里给固定链接 */
   source: z.string().optional(),
+  /** 封面图，与 pass 页同一版式；由 scripts/gen-covers.mjs 生成 */
+  cover: z.string(),
   updated: z.coerce.date().optional(),
 });
 
@@ -132,6 +134,8 @@ const planningSchema = z.object({
   summary: z.string(),
   status: z.enum(['ready', 'draft']).default('ready'),
   order: z.number().default(100),
+  /** 封面图，与 pass 页同一版式；由 scripts/gen-covers.mjs 生成 */
+  cover: z.string(),
   /** 这一页的主要资料来源：论文 / 文档 / 仓库，页尾统一渲染成链接列表 */
   sources: z
     .array(

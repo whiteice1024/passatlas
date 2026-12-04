@@ -4,6 +4,7 @@ subtitle: The 99% planning cannot touch
 summary: "Memory planning only packs activations; weights are read-only constants resident for the whole program, so their lifetime overlaps everything and no reuse is possible. Qualcomm's 2025 LLVM talk puts 99% of a large model's memory footprint in constant parameters, which is why the engineering answer is different: a separate constant region, one packed backing storage, and constants-only modules of at most 500MB that can be loaded independently."
 status: ready
 order: 9
+cover: covers/planning-constants.svg
 sources:
   - label: Slama & Baskaran · Accelerating ML on Hexagon (2025 LLVM Developers' Meeting, 2025-10-28)
     href: https://llvm.org/devmtg/2025-10/

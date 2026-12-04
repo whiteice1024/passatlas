@@ -4,6 +4,7 @@ subtitle: 队列进度就是回收时钟
 summary: 动态尺寸、后端 workspace 与异步执行让编译期算不准，于是把 offset 留给运行时：分配与释放绑到设备队列的时间线上，一块内存能否零同步复用，由它的 death frontier 是否被支配决定。ringbuffer 不是循环数组，而是多轴向量时钟。
 status: ready
 order: 5
+cover: covers/planning-runtime.svg
 sources:
   - label: IREE · Stream dialect Transforms（refine-usage / reuse-allocations / emplace-transients）
     href: https://github.com/iree-org/iree/tree/main/compiler/src/iree/compiler/Dialect/Stream/Transforms

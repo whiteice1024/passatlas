@@ -4,7 +4,7 @@
  *
  * 每篇内容（pass 页与 MLIR 页）一张同版式封面：同一画布、同一栅格、同一套字号与
  * 颜色令牌，只有内容字段不同。版式只写在这一个文件里，所以「一致性」是可验证的：
- * 改版式就重跑，19 张一起变。
+ * 改版式就重跑，全站封面一起变。
  *
  *   npm run covers        # 生成 public/covers/*.svg
  *
@@ -38,7 +38,148 @@ const CATEGORY = {
   codegen: { color: "#43506a", label: "MACHINE IR" },
 };
 
-const MLIR = { color: "#43506a", label: "MLIR" };
+/**
+ * 主题版块：不是 pass，没有 -O 级别，轨道画成一条概念链。
+ * 每个版块一个色相，同版块内所有封面共用；active 为空表示展示整条链、不点亮环节。
+ */
+const TOPIC_SECTIONS = [
+  {
+    dir: "src/content/mlir",
+    prefix: "mlir-",
+    color: "#43506a",
+    label: "MLIR",
+    footer: "llvm-project · mlir-opt",
+    specs: {
+      overview: {
+        rail: chain(["linalg", "tensor", "bufferize", "memref", "vector", "LLVM"]),
+        active: [],
+        caption: "LOWERING CHAIN",
+        chip: "mlir-opt input.mlir --canonicalize --cse",
+      },
+      "module-splitting": {
+        rail: chain(["weights", "resources", "constants", ".so"]),
+        active: [],
+        caption: "SPLIT CHAIN",
+        chip: "mlir-opt --lower-constants-separately",
+      },
+      bufferize: {
+        rail: chain(["tensor", "bufferize", "memref", "vector", "LLVM"]),
+        active: ["bufferize"],
+        caption: "LOWERING CHAIN",
+        chip: "mlir-opt --one-shot-bufferize",
+      },
+    },
+  },
+  {
+    dir: "src/content/planning",
+    prefix: "planning-",
+    color: "#4c6b3c",
+    label: "MEMORY PLANNING",
+    footer: "memory planning · systems",
+    specs: {
+      overview: {
+        rail: chain(["lifetime", "plan", "address", "reuse"]),
+        active: [],
+        caption: "PLANNING CHAIN",
+        chip: "P ≤ H* ≤ H",
+      },
+      dsa: {
+        rail: chain(["requests", "placement", "peak"]),
+        active: [],
+        caption: "APPROXIMATION CHAIN",
+        chip: "4 → 2+ε",
+      },
+      static: {
+        rail: chain(["graph", "lifetime", "offset", "arena"]),
+        active: [],
+        caption: "STATIC PIPELINE",
+        chip: "offset @ compile time",
+      },
+      arena: {
+        rail: chain(["roots", "arena", "views", "certificate"]),
+        active: [],
+        caption: "CERTIFICATE CHAIN",
+        chip: "H = P",
+      },
+      runtime: {
+        rail: chain(["stream", "ringbuffer", "frontier"]),
+        active: [],
+        caption: "RUNTIME REUSE",
+        chip: "ringbuffer · death frontier",
+      },
+      systems: {
+        rail: chain(["hardware", "planner", "contract"]),
+        active: [],
+        caption: "SYSTEM LAYERS",
+        chip: "LATTICE · +12.1% makespan",
+      },
+      "kv-cache": {
+        rail: chain(["context", "blocks", "table", "reuse"]),
+        active: [],
+        caption: "CACHE LAYOUT",
+        chip: "block table → reuse",
+      },
+      lattice: {
+        rail: chain(["MPAS", "DLR", "CPE"]),
+        active: [],
+        caption: "LATTICE STAGES",
+        chip: "36,399 ownership violations",
+      },
+      constants: {
+        rail: chain(["weights", "modules", "load"]),
+        active: [],
+        caption: "CONSTANT PATH",
+        chip: "500 MB per module",
+      },
+      bench: {
+        rail: chain(["A", "B", "C"]),
+        active: [],
+        caption: "PEAK DECOMPOSITION",
+        chip: "−64.86% from A→B",
+      },
+      "reading-map": {
+        rail: chain(["survey", "algorithm", "industry", "gaps"]),
+        active: [],
+        caption: "READING LAYERS",
+        chip: "15 papers · 4 gaps",
+      },
+    },
+  },
+  {
+    dir: "src/content/iree",
+    prefix: "iree-",
+    color: "#3a3f7a",
+    label: "IREE",
+    footer: "iree · runtime",
+    specs: {
+      "memory-planning": {
+        rail: chain(["tensor", "offset", "ringbuffer"]),
+        active: [],
+        caption: "BUFFER LAYOUT",
+        chip: "tensor → offset → ringbuffer",
+      },
+      "flow-dialect": {
+        rail: chain(["dispatch", "flow", "stream", "hal"]),
+        active: [],
+        caption: "IREE DIALECTS",
+        chip: "flow → stream → hal",
+      },
+      "dispatch-mechanism": {
+        rail: chain(["vm", "dispatch", "hal"]),
+        active: [],
+        caption: "DISPATCH PATH",
+        chip: "vm.call → dispatch → hal",
+      },
+      "stream-dialect": {
+        rail: chain(["flow", "stream", "hal", "vm"]),
+        active: [],
+        caption: "IREE DIALECTS",
+        chip: "stream.cmd → hal",
+      },
+    },
+  },
+];
+
 
 // 注册名和页面 slug 不同的两个 pass（见 src/lib/passes.ts）。
 const PASS_ALIAS = { inliner: "inline", "sample-profile-inline": "sample-profile" };
@@ -51,28 +192,6 @@ const STAGES = ["-O0", "-O1", "-O2", "-O3", "-Os"].map((key) => ({
 function chain(items) {
   return items.map((key) => ({ key, label: key }));
 }
-
-// 非 pass 的 MLIR 页：轨道按页面职责写死，没有「当前 pass」高亮。
-const MLIR_SPECS = {
-  overview: {
-    rail: chain(["linalg", "tensor", "bufferize", "memref", "vector", "LLVM"]),
-    active: [],
-    caption: "LOWERING CHAIN",
-    command: "mlir-opt input.mlir --canonicalize --cse",
-  },
-  "module-splitting": {
-    rail: chain(["weights", "resources", "constants", ".so"]),
-    active: [],
-    caption: "SPLIT CHAIN",
-    command: "mlir-opt --lower-constants-separately",
-  },
-  bufferize: {
-    rail: chain(["tensor", "bufferize", "memref", "vector", "LLVM"]),
-    active: ["bufferize"],
-    caption: "LOWERING CHAIN",
-    command: "mlir-opt --one-shot-bufferize",
-  },
-};
 
 function esc(value) {
   return String(value)
@@ -131,7 +250,7 @@ function svg(spec) {
   const fig = String(spec.index).padStart(2, "0") + " / " + String(spec.total).padStart(2, "0");
   const step = spec.rail.length > 1 ? (1136 - 64) / (spec.rail.length - 1) : 0;
   const xAt = (i) => Math.round(64 + step * i);
-  const chipWidth = Math.round(44 + spec.command.length * 10);
+  const chipWidth = Math.round(44 + spec.chip.length * 10);
   const activeIdx = spec.rail
     .map((item, i) => (spec.active.includes(item.key) ? i : -1))
     .filter((i) => i >= 0);
@@ -187,7 +306,7 @@ function svg(spec) {
 
   // 命令行：可以直接复制粘贴的那种
   push('  <rect x="64" y="466" width="' + chipWidth + '" height="48" rx="10" fill="' + SURFACE + '" stroke="' + LINE + '"/>');
-  push('  <text x="86" y="497" font-family="' + MONO + '" font-size="16" fill="' + ACCENT + '">' + esc(spec.command) + '</text>');
+  push('  <text x="86" y="497" font-family="' + MONO + '" font-size="16" fill="' + ACCENT + '">' + esc(spec.chip) + '</text>');
 
   push('  <line x1="64" y1="560" x2="1136" y2="560" stroke="' + LINE + '"/>');
   push('  <text x="64" y="586" font-family="' + MONO + '" font-size="12" letter-spacing="1" fill="' + FAINT + '">' + esc(spec.footer) + '</text>');
@@ -225,40 +344,60 @@ for (const [index, entry] of passEntries.entries()) {
       rail: STAGES,
       active: Array.isArray(entry.data.stage) ? entry.data.stage : [],
       caption: "OPTIMISATION LEVEL",
-      command: "opt -passes=" + name,
+      chip: "opt -passes=" + name,
       footer: "LLVM 23.1.4 · opt",
     },
   });
 }
 
-// ---- MLIR 页 ----
-const mlirEntries = readEntries("src/content/mlir").sort(
-  (a, b) => Number(a.data.order) - Number(b.data.order),
-);
-for (const [index, entry] of mlirEntries.entries()) {
-  const spec = MLIR_SPECS[entry.slug];
-  if (!spec) throw new Error("no cover spec for mlir page: " + entry.slug);
-  targets.push({
-    file: path.join(root, "public", entry.data.cover),
-    spec: {
-      index: index + 1,
-      total: mlirEntries.length,
-      title: entry.data.title,
-      tags: [],
-      label: MLIR.label,
-      color: MLIR.color,
-      rail: spec.rail,
-      active: spec.active,
-      caption: spec.caption,
-      command: spec.command,
-      footer: "llvm-project · mlir-opt",
-    },
-  });
+// ---- 主题版块：MLIR / 内存规划 / IREE ----
+for (const section of TOPIC_SECTIONS) {
+  const entries = readEntries(section.dir).sort(
+    (a, b) => Number(a.data.order) - Number(b.data.order),
+  );
+  for (const [index, entry] of entries.entries()) {
+    const spec = section.specs[entry.slug];
+    if (!spec) throw new Error("no cover spec for " + section.dir + "/" + entry.slug);
+    const expected = "covers/" + section.prefix + entry.slug + ".svg";
+    if (entry.data.cover !== expected) {
+      throw new Error(
+        entry.slug + ": frontmatter cover must be " + expected + ", got " + entry.data.cover,
+      );
+    }
+    if (seen.has(expected)) throw new Error("duplicate cover path: " + expected);
+    seen.add(expected);
+    targets.push({
+      file: path.join(root, "public", expected),
+      spec: {
+        index: index + 1,
+        total: entries.length,
+        title: entry.data.title,
+        tags: [],
+        label: section.label,
+        color: section.color,
+        rail: spec.rail,
+        active: spec.active,
+        caption: spec.caption,
+        chip: spec.chip,
+        footer: section.footer,
+      },
+    });
+  }
 }
 
 for (const target of targets) {
   fs.mkdirSync(path.dirname(target.file), { recursive: true });
   fs.writeFileSync(target.file, svg(target.spec));
-  console.log("wrote", path.relative(root, target.file));
+}
+
+// 清掉没有对应内容的旧封面，避免 public/covers 里留孤儿文件
+const written = new Set(targets.map((target) => path.resolve(target.file)));
+for (const file of fs.readdirSync(path.join(root, "public/covers"))) {
+  if (!file.endsWith(".svg")) continue;
+  const full = path.join(root, "public/covers", file);
+  if (!written.has(path.resolve(full))) {
+    fs.unlinkSync(full);
+    console.log("removed stale", path.relative(root, full));
+  }
 }
 console.log(targets.length + " covers");

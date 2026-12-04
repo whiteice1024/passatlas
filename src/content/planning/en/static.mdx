@@ -4,6 +4,7 @@ subtitle: Offsets fixed at compile time
 summary: Glow shapes lifetimes with the scheduler and packs with a three-strategy FFD, then writes the offsets into the RuntimeBundle; TFLite and ExecuTorch do greedy best-fit in a fixed arena; Sekiyama and Levental first run a profiling pass to fill in the lifetimes static analysis cannot see. None of them chases the optimum; what they chase is “zero allocations at runtime”.
 status: ready
 order: 3
+cover: covers/planning-static.svg
 sources:
   - label: Glow 2018 · Compiler Design for Distributed Heterogeneous Systems (arXiv:1805.00907)
     href: https://arxiv.org/abs/1805.00907

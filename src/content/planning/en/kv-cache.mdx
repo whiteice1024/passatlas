@@ -4,6 +4,7 @@ subtitle: Request lifetimes and paging
 summary: "KV cache is the serving-side mirror of memory planning: not an activation graph fixed at compile time, but a first-class memory object that grows with every token of every request and is released when the request ends. PagedAttention replaces contiguous allocation with a fixed-size block table, pushing fragmentation to near zero; prefix sharing, preemption and tiered placement are the planning decisions on top."
 status: ready
 order: 6
+cover: covers/planning-kv-cache.svg
 sources:
   - label: PagedAttention / vLLM · Efficient Memory Management for Large Language Model Serving with PagedAttention (arXiv:2309.06180)
     href: https://arxiv.org/abs/2309.06180

@@ -231,7 +231,7 @@ updated: 2026-11-01
   Loop / CodeGen). The pipeline map links a node automatically when its `name` (or explicit
   `page`) matches the new content slug; nodes without a page stay grey. If the pass is not on the
   map yet, add a `PipelinePass` rather than creating a separate list.
-- **Every page needs a cover image.** Set `cover: covers/<id>.svg` in both locales' frontmatter
+- **Every page needs a cover image** — pass pages, MLIR, IREE and planning alike. Set `cover: covers/<id>.svg` in both locales' frontmatter
   and generate it with `npm run covers`; never hand-draw one. The generator
   (`scripts/gen-covers.mjs`) holds the only copy of the layout, so all covers stay on one grid,
   one type scale and one palette. `cover` is required by the content schema — a page without it
