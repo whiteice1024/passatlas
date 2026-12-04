@@ -1,0 +1,93 @@
+---
+title: Reading Map
+subtitle: 15 篇文献与四条路线
+summary: 这个版块讲的是一条连续的问题线，但文献散落在编译器、训练显存、推理服务、全栈四个切面，而且没有一篇只讲「编译器静态内存规划」的专门综述。这一页把 15 篇代表文献按综述 / 一手算法 / 工业实现三层排好，给出三条求解路线、一条四步阅读路径，以及领域公认的四个空白。
+status: ready
+order: 11
+sources:
+  - label: DL Compiler Survey (TPDS 2021, arXiv:2002.03794)
+    href: https://arxiv.org/abs/2002.03794
+  - label: KV Cache Management Survey (arXiv:2607.02574)
+    href: https://arxiv.org/abs/2607.02574
+  - label: PagedAttention / vLLM (arXiv:2309.06180)
+    href: https://arxiv.org/abs/2309.06180
+  - label: MEMO 与 LATTICE 所在的一手算法线（LATTICE，arXiv:2607.17422）
+    href: https://arxiv.org/abs/2607.17422
+updated: 2026-12-04
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## 为什么需要一张地图
+
+内存规划不是一个独立的研究领域，它同时出现在四个地方：
+
+```text
+编译器      在 IR 层做 liveness + 地址绑定（本版块的主体）
+训练        激活、优化器状态、checkpoint 与显存的取舍
+推理服务    请求级的 KV cache、批处理与调度
+全栈        模型、框架、编译器、硬件与部署的协同
+```
+
+因此文献读起来是碎的：翻编译器综述，内存规划只是其中一节；翻训练显存综述，主角是 offload 与重算；翻 serving 系统，KV cache 又是另一套语言。本工作区做资料时的一个直接结论是：**没有一篇只聚焦「编译器静态 memory planning」的专门综述**，只能用多篇综述交叉拼出全景。
+
+下面 15 篇不是全集，是「每个切面各取代表、能串成一条线」的最小集合。
+
+## 综述层（8 篇）
+
+- **DL Compiler Survey**（TPDS 2021，[arXiv:2002.03794](https://arxiv.org/abs/2002.03794)）：编译器方向的经典综述，graph IR、张量布局、算子优化与内存管理都在里面，是建立坐标的起点。
+- **Deep Learning Compilers: Architecture, Optimization, and Empirical Characterization**（2026，[arXiv:2611.04273](https://arxiv.org/abs/2611.04273)）：把内存优化明确拆成 pooling / planning / reusing / latency hiding 四类，本版块对「planning」的用法直接对齐这一节。
+- **大语言模型推理中的存储优化技术综述**（计算机研究与发展 2025, 62(3):545–562，DOI 10.7544/issn1000-1239.202440628）：中文推理侧综述，覆盖显存分配、碎片治理与 KV cache，术语规范。
+- **Training LLMs with Limited GPU Memory: A Survey**（FITEE，DOI 10.1631/FITEE.2300710）：按参数、模型状态、激活三类消耗源组织，是训练侧拆解显存的地图。
+- **KV Cache Management Survey**（2026，[arXiv:2607.02574](https://arxiv.org/abs/2607.02574)）：用 locality / lifetime / ownership / substrate 四轴分类 30 多个 KV 管理系统，归纳五种架构原型。
+- **Foundation Models: Training and Serving System Survey**（2024，[arXiv:2401.02643](https://arxiv.org/abs/2401.02643)）：全栈视角，看内存优化在整个系统里的位置。
+- **On-device Training Memory Wall**（2023，[arXiv:2306.10388](https://arxiv.org/abs/2306.10388)）：端侧训练的内存墙，边缘设备上「规划 + 重算」的边界。
+- **Memory Optimization Methods Evaluation**（2023，[arXiv:2303.14633](https://arxiv.org/abs/2303.14633)）：从系统角度审视各类显存优化方法，指出现有评测缺少统一指标——这一点对本版块同样成立。
+
+## 一手算法层（4 篇）
+
+- **Efficient Memory Management for GPU-based DL Systems**（2019，[arXiv:1903.06631](https://arxiv.org/abs/1903.06631)）：按迭代规律推导生命周期，证明最优复用是 NP-complete，是这个方向的奠基工作。
+- **STAlloc**：把问题做成离线时空规划 + 在线分配，为 MoE 这类动态模型保留在线接口。
+- **MEMO**：profile 单个迭代的分配请求，用双层 MIP 求静态计划并跨层复用，是精确解路线的代表。
+- **LATTICE**（[arXiv:2607.17422](https://arxiv.org/abs/2607.17422)）：NPU 上把调度、内存规划、流水线重构统一成约束驱动流程，每个被采纳的计划都要通过独立验证——见 <I18nLink href="/planning/lattice/">LATTICE 专页</I18nLink>。
+
+## 工业实现层（3 项）
+
+- **ExecuTorch**（[github.com/pytorch/executorch](https://github.com/pytorch/executorch)）：在固定 arena 内做 greedy best-fit，允许替换规划器，是移动端最常见的形态。
+- **TVM Relax**（[arXiv:2311.02103](https://arxiv.org/abs/2311.02103)）：liveness 判定 + storage pool 回收复用，编译期与运行时各管一段。
+- **nncase**（[arXiv:2512.21571](https://arxiv.org/abs/2512.21571)）：用 bin packing + SAT 求中间变量排布，是 SAT/约束路线在工业编译器里的落地。
+
+## 三条求解路线
+
+| 路线 | 代表 | 优点 | 代价 |
+| --- | --- | --- | --- |
+| 启发式 | ExecuTorch、Sekiyama、Levental | 快、可扩展，工业默认 | 无最优保证，碎片赔率不透明 |
+| 整数规划 | MEMO、Sekiyama 的对照实验 | 小实例可证最优 | 规模一大就超时 |
+| SAT / 约束 | nncase、LATTICE | 精确，且约束可表达 | 建模成本高，需要验证器 |
+
+三条路线在本版块都有对应页面：<I18nLink href="/planning/static/">Static Planners</I18nLink>（启发式 + profile 驱动）、<I18nLink href="/planning/dsa/">Storage Allocation</I18nLink>（形式化与界）、<I18nLink href="/planning/bench/">Benchmarks</I18nLink>（三种算法实测对比）。
+
+## 一条四步阅读路径
+
+1. **建立坐标**：先读 TPDS 综述的内存管理一节，再看 DL Compilers 的四分法——知道「planning」在术语体系里指什么，后面所有论文才读得顺。
+2. **掌握形式化**：读 Chrobak–Ślusarek 1988（本版块 <I18nLink href="/planning/dsa/">Storage Allocation</I18nLink> 页有完整推导），理解为什么这个问题 NP-hard、为什么工程只能做启发式。
+3. **对照三条路线**：ExecuTorch 看启发式的工程形态，MEMO 看 MIP 能买到什么，nncase / LATTICE 看约束求解与可验证性。
+4. **延伸到 serving**：KV cache 综述建立分类框架，PagedAttention 看分页怎么把碎片压到近零——见 <I18nLink href="/planning/kv-cache/">KV Cache</I18nLink>。
+
+## 四个公认的空白
+
+- **静态规划与动态执行的张力**：编译期能算的越来越少（动态 shape、MoE、稀疏路由），在线规划缺评测。
+- **规划—调度联合优化**：LATTICE 证明了顺序与地址复用会互相约束，但通用方法还没出现。
+- **跨设备分层存储**：GPU / NPU / CPU / 远端的分层放置，规划器与运行时各出一半，接口没有标准。
+- **缺横向评测基准**：各系统报告的显存下降比例口径不同（是否含 workspace、是否含对齐填充），无法横向比较。本工作区在 <I18nLink href="/planning/bench/">Benchmarks</I18nLink> 里也明确标注了自己的口径，不掺入不同来源的数字。
+
+## 这个版块的范围与取舍
+
+本版块只回答一个问题：**在不改变数值结果的前提下，张量怎么摆放更省内存**。覆盖的是推理侧的静态 arena 规划、运行时复用、serving 侧 KV cache 与常量内存的边界。明确不展开：
+
+- 训练侧的激活检查点与重算策略（属于 recomputation，会改变计算图）；
+- KV cache 压缩、量化、稀疏化（改变数值表示）；
+- 数据/模型并行带来的切分与通信（改变执行图结构）。
+
+这些方向与内存规划相邻，但都不是「纯布局」问题。把它们放在边界之外，是因为边界清楚，讨论才有意义——这也是整个版块反复出现的那句话：**规划买的是布局，不是魔法**。

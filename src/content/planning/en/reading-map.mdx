@@ -1,0 +1,93 @@
+---
+title: Reading Map
+subtitle: Fifteen works, four routes
+summary: "This section follows one continuous problem, but the literature is scattered across compilers, training memory, serving systems and full-stack surveys — and no survey focuses solely on compiler-side static memory planning. This page arranges fifteen representative works in three layers (surveys, foundational algorithms, industrial implementations), plus the three solution routes, a four-step reading path and the four open gaps the field agrees on."
+status: ready
+order: 11
+sources:
+  - label: DL Compiler Survey (TPDS 2021, arXiv:2002.03794)
+    href: https://arxiv.org/abs/2002.03794
+  - label: KV Cache Management Survey (arXiv:2607.02574)
+    href: https://arxiv.org/abs/2607.02574
+  - label: PagedAttention / vLLM (arXiv:2309.06180)
+    href: https://arxiv.org/abs/2309.06180
+  - label: LATTICE, on the foundational-algorithm line (arXiv:2607.17422)
+    href: https://arxiv.org/abs/2607.17422
+updated: 2026-12-04
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+
+## Why a map is needed
+
+Memory planning is not a standalone research field; it appears in four places at once:
+
+```text
+compilers     liveness + address binding at the IR level (the bulk of this section)
+training      activations, optimizer state, checkpointing and the memory trade-off
+serving       request-scoped KV cache, batching and scheduling
+full stack    model, framework, compiler, hardware and deployment together
+```
+
+The literature is therefore fragmented: in a compiler survey, memory planning is one subsection; in a training-memory survey the protagonists are offloading and recomputation; in a serving system, KV cache speaks another language. A direct conclusion from gathering this workspace's material is: **no survey focuses solely on compiler-side static memory planning**, so the picture has to be assembled from several surveys.
+
+The fifteen works below are not the full set; they are the minimal set that takes one representative per facet and still forms a line.
+
+## Surveys (8)
+
+- **DL Compiler Survey** (TPDS 2021, [arXiv:2002.03794](https://arxiv.org/abs/2002.03794)): the classic compiler survey — graph IR, tensor layouts, operator optimisation and memory management. The place to start.
+- **Deep Learning Compilers: Architecture, Optimization, and Empirical Characterization** (2026, [arXiv:2611.04273](https://arxiv.org/abs/2611.04273)): splits memory optimisation into pooling / planning / reusing / latency hiding; this section's use of “planning” follows that definition.
+- **Survey of storage optimisation for LLM inference** (Journal of Computer Research and Development 2025, 62(3):545–562, DOI 10.7544/issn1000-1239.202440628): a Chinese survey of inference-side memory, fragmentation and KV cache, with consistent terminology.
+- **Training LLMs with Limited GPU Memory: A Survey** (FITEE, DOI 10.1631/FITEE.2300710): organises memory into parameters, model states and activations — the training-side decomposition map.
+- **KV Cache Management Survey** (2026, [arXiv:2607.02574](https://arxiv.org/abs/2607.02574)): classifies 30+ KV-management systems along locality / lifetime / ownership / substrate and distils five architectural archetypes.
+- **Foundation Models: Training and Serving System Survey** (2024, [arXiv:2401.02643](https://arxiv.org/abs/2401.02643)): the full-stack view, placing memory optimisation inside the whole system.
+- **On-device Training Memory Wall** (2023, [arXiv:2306.10388](https://arxiv.org/abs/2306.10388)): the memory wall for on-device training, i.e. the edge case of planning plus recomputation.
+- **Memory Optimization Methods Evaluation** (2023, [arXiv:2303.14633](https://arxiv.org/abs/2303.14633)): audits memory-optimisation methods from a systems perspective and points out the lack of standard metrics — a caveat that applies to this section too.
+
+## Foundational algorithms (4)
+
+- **Efficient Memory Management for GPU-based DL Systems** (2019, [arXiv:1903.06631](https://arxiv.org/abs/1903.06631)): derives lifetimes from the iteration structure and proves optimal reuse NP-complete; the founding work of this line.
+- **STAlloc**: offline spatio-temporal planning plus online allocation, keeping an online interface for dynamic models such as MoE.
+- **MEMO**: profiles one iteration's allocation requests and solves a two-level MIP for a static per-layer plan reused across layers; the exact-solver line.
+- **LATTICE** ([arXiv:2607.17422](https://arxiv.org/abs/2607.17422)): unifies scheduling, memory planning and pipeline restructuring on NPUs into a constraint-driven flow where every accepted plan passes independent verification — see the <I18nLink href="/planning/lattice/">LATTICE page</I18nLink>.
+
+## Industrial implementations (3)
+
+- **ExecuTorch** ([github.com/pytorch/executorch](https://github.com/pytorch/executorch)): greedy best-fit inside a fixed arena, with a replaceable planner — the most common mobile shape.
+- **TVM Relax** ([arXiv:2311.02103](https://arxiv.org/abs/2311.02103)): liveness analysis plus storage-pool reuse, splitting the job between compile time and runtime.
+- **nncase** ([arXiv:2512.21571](https://arxiv.org/abs/2512.21571)): bin packing plus a SAT solver for intermediate-buffer placement, the SAT/constraint line landing in an industrial compiler.
+
+## Three solution routes
+
+| Route | Representatives | Strength | Cost |
+| --- | --- | --- | --- |
+| Heuristic | ExecuTorch, Sekiyama, Levental | fast and scalable; the industrial default | no optimality guarantee, opaque fragmentation odds |
+| Integer programming | MEMO, Sekiyama's controlled experiments | provably optimal on small instances | times out as the scale grows |
+| SAT / constraints | nncase, LATTICE | exact, and constraints can be expressed | modelling effort, needs a verifier |
+
+Each route has a page here: <I18nLink href="/planning/static/">Static Planners</I18nLink> (heuristics plus profiling), <I18nLink href="/planning/dsa/">Storage Allocation</I18nLink> (formalisation and bounds), <I18nLink href="/planning/bench/">Benchmarks</I18nLink> (the three algorithms measured on the same instances).
+
+## A four-step reading path
+
+1. **Build coordinates**: read the memory-management section of the TPDS survey, then the DL Compilers four-way split — once you know what “planning” means in the terminology, the rest reads smoothly.
+2. **Learn the formalisation**: read Chrobak–Ślusarek 1988 (fully derived on the <I18nLink href="/planning/dsa/">Storage Allocation</I18nLink> page) and understand why the problem is NP-hard and why engineering settles for heuristics.
+3. **Compare the three routes**: ExecuTorch shows the engineering shape of heuristics, MEMO shows what MIP buys, nncase / LATTICE show constraint solving and verifiability.
+4. **Extend to serving**: the KV cache survey gives the classification, PagedAttention shows how paging pushes fragmentation to near zero — see <I18nLink href="/planning/kv-cache/">KV Cache</I18nLink>.
+
+## Four open gaps
+
+- **Static planning versus dynamic execution**: less and less can be computed at compile time (dynamic shapes, MoE, sparse routing), and online planning lacks evaluation.
+- **Joint planning and scheduling**: LATTICE proved that order and address reuse constrain each other, but no general method exists yet.
+- **Cross-device tiered storage**: placement across GPU / NPU / CPU / remote splits the job between planner and runtime, with no standard interface.
+- **No common benchmark**: reported memory reductions use different scopes (with or without workspace, with or without alignment padding) and cannot be compared. The <I18nLink href="/planning/bench/">Benchmarks</I18nLink> page states its own scope explicitly and does not mix numbers from different sources.
+
+## Scope of this section
+
+The section answers exactly one question: **without changing numerical results, how should tensors be placed to use less memory?** It covers inference-side static arena planning, runtime reuse, serving-side KV cache and the boundary at constant memory. It deliberately does not cover:
+
+- training-side activation checkpointing and recomputation (they change the computation graph);
+- KV cache compression, quantisation and sparsification (they change numerical representation);
+- data/model parallelism and the partitioning it implies (it changes the execution graph).
+
+These directions are adjacent but none is a pure layout problem. Keeping them outside the boundary is what makes the discussion meaningful — and it is the sentence that recurs throughout the section: **planning buys layout, not magic**.
