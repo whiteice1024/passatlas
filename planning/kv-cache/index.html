@@ -1,0 +1,159 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>KV Cache · 请求级生命周期与分页 · PassAtlas</title><meta name="description" content="KV cache 是内存规划在 serving 侧的另一面：它不是一张编译期定死的激活图，而是每个请求随 token 增长、随请求结束释放的一等内存对象。PagedAttention 把连续分配换成固定大小的块表，把碎片压到近零；前缀共享、抢占与分层放置则是这块内存上的规划决策。"><link rel="canonical" href="https://whiteice1024.github.io/passatlas/planning/kv-cache/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/planning/kv-cache/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/planning/kv-cache/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/planning/kv-cache/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="zh_CN"><meta property="og:locale:alternate" content="en_US"><meta property="og:title" content="KV Cache · 请求级生命周期与分页 · PassAtlas"><meta property="og:description" content="KV cache 是内存规划在 serving 侧的另一面：它不是一张编译期定死的激活图，而是每个请求随 token 增长、随请求结束释放的一等内存对象。PagedAttention 把连续分配换成固定大小的块表，把碎片压到近零；前缀共享、抢占与分层放置则是这块内存上的规划决策。"><meta property="og:url" content="https://whiteice1024.github.io/passatlas/planning/kv-cache/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="KV Cache · 请求级生命周期与分页 · PassAtlas"><meta name="twitter:description" content="KV cache 是内存规划在 serving 侧的另一面：它不是一张编译期定死的激活图，而是每个请求随 token 增长、随请求结束释放的一等内存对象。PagedAttention 把连续分配换成固定大小的块表，把碎片压到近零；前缀共享、抢占与分层放置则是这块内存上的规划决策。"><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><style>.plan[data-astro-cid-wrrt6fxi]{padding-top:28px}.crumbs[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--faint);flex-wrap:wrap;align-items:center;gap:8px;font-size:11.5px;display:flex}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted);text-decoration:none}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{color:var(--accent-strong);text-decoration:underline}.plan__head[data-astro-cid-wrrt6fxi]{border-bottom:1px solid var(--line);max-width:860px;margin-top:26px;padding-bottom:clamp(24px,4vw,36px)}.plan__title[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:-.035em;color:var(--ink);margin-top:10px;font-size:clamp(32px,5.6vw,52px);font-weight:600}.plan__sub[data-astro-cid-wrrt6fxi]{font-family:var(--font-display);color:var(--muted);margin-top:6px;font-size:clamp(17px,2vw,20px)}.plan__summary[data-astro-cid-wrrt6fxi]{max-width:740px;margin-top:16px}.plan__body[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);margin-top:clamp(34px,5vw,52px)}.plan__sources[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb, var(--surface) 70%, transparent);margin-top:32px;padding:18px 20px}.plan__sources[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{letter-spacing:.04em;text-transform:uppercase;color:var(--faint);font-size:15px;font-family:var(--font-mono);font-weight:500}.plan__source-list[data-astro-cid-wrrt6fxi]{gap:6px;margin:12px 0 0;padding:0;font-size:13px;list-style:none;display:grid}.plan__source-list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--accent-strong);word-break:break-word}.others[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);margin-top:36px;padding-top:24px}.others[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{font-size:18px}.others__list[data-astro-cid-wrrt6fxi]{gap:8px;margin:12px 0 0;padding:0;list-style:none;display:grid}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);align-items:baseline;gap:12px;padding:10px 12px;text-decoration:none;display:flex}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);color:var(--accent-strong)}.others__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);font-size:13px;font-weight:600}.others__sub[data-astro-cid-wrrt6fxi]{color:var(--muted);font-size:12.5px}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]>span[data-astro-cid-wrrt6fxi]:last-child{margin-left:auto}.pager[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);grid-template-columns:1fr 1fr;gap:14px;margin-top:40px;padding-top:24px;display:grid}.pager__item[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:border-color .18s var(--ease), transform .18s var(--ease);gap:4px;padding:14px 16px;text-decoration:none;display:grid}.pager__item[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);transform:translateY(-2px)}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:right}.pager__dir[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:.08em;color:var(--faint);font-size:10.5px}.pager__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--ink);font-size:16px}.plan__edit[data-astro-cid-wrrt6fxi]{color:var(--faint);margin-top:26px;font-size:12.5px}.plan__edit[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted)}@media (width<=560px){.pager[data-astro-cid-wrrt6fxi]{grid-template-columns:1fr}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:left}}
+</style><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/" aria-label="PassAtlas 首页" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass 图鉴</span></span></a><nav class="nav" aria-label="主导航" data-astro-cid-fzpbxy5g><a href="/passatlas/passes/" data-astro-cid-fzpbxy5g>图鉴</a><a href="/passatlas/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/iree/" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/planning/" aria-current="page" data-astro-cid-fzpbxy5g>规划</a><a href="/passatlas/ir/" data-astro-cid-fzpbxy5g>实验室</a><a href="/passatlas/about/" data-astro-cid-fzpbxy5g>关于</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="选择语言: 中文" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>中文</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>中</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="选择语言" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/planning/kv-cache/" hreflang="zh-CN" lang="zh-CN" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>当前语言</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/planning/kv-cache/" hreflang="en" lang="en" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="plan" data-astro-cid-wrrt6fxi><div class="container" data-astro-cid-wrrt6fxi><nav class="crumbs" aria-label="面包屑" data-astro-cid-wrrt6fxi><a href="/passatlas/" data-astro-cid-wrrt6fxi>PassAtlas</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><a href="/passatlas/planning/" data-astro-cid-wrrt6fxi>规划</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><span aria-current="page" data-astro-cid-wrrt6fxi>KV Cache</span></nav><header class="plan__head" data-astro-cid-wrrt6fxi><p class="eyebrow" data-astro-cid-wrrt6fxi>PLANNING · 06</p><h1 class="plan__title" data-astro-cid-wrrt6fxi>KV Cache</h1><p class="plan__sub" data-astro-cid-wrrt6fxi>请求级生命周期与分页</p><p class="lead plan__summary" data-astro-cid-wrrt6fxi>KV cache 是内存规划在 serving 侧的另一面：它不是一张编译期定死的激活图，而是每个请求随 token 增长、随请求结束释放的一等内存对象。PagedAttention 把连续分配换成固定大小的块表，把碎片压到近零；前缀共享、抢占与分层放置则是这块内存上的规划决策。</p></header><div class="prose plan__body" data-astro-cid-wrrt6fxi><h2 id="它是什么和激活内存差在哪">它是什么，和激活内存差在哪</h2>
+<p>前几页的激活张量都有编译期可见的静态形状和 <code>[birth, last]</code> 生命周期。KV cache 完全不是这样：</p>
+<ul>
+<li>它是 <strong>每个请求一份、随 token 增长</strong> 的张量——注意力每生成一个 token，就要为每一层追加一个 key 和一个 value；</li>
+<li>它的生命周期从请求开始，到请求结束才释放，中间<strong>单调增长、不会缩小</strong>；</li>
+<li>它是<strong>可写</strong>的，而且会被解码步骤反复读取。</li>
+</ul>
+<p>大小可以直接算出来。设层数 <code>L</code>、头数 <code>H</code>、每头维度 <code>D</code>、每元素 <code>b</code> 字节，则每个 token 的 KV cache 是</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>2 · L · H · D · b        前导 2 是 K 和 V 各一份</span></span></code></pre>
+<p>按 Llama-2-7B 的配置（32 层、32 头、head_dim 128、fp16）估算：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>每 token     2 × 32 × 32 × 128 × 2 B = 512 KiB</span></span>
+<span class="line"><span>4K 上下文    512 KiB × 4096      ≈ 2.0 GiB    （单个请求）</span></span>
+<span class="line"><span>8K 上下文    512 KiB × 8192      ≈ 4.0 GiB</span></span></code></pre>
+<p>也就是说，一个 batch 里同时服务几个 4K 请求，KV cache 就比模型权重占得还多。这就是为什么 serving 系统把 KV cache 当作<strong>一等内存对象</strong>，而不是请求跑完后自己消失的临时张量。</p>
+<h2 id="朴素分配的三个问题">朴素分配的三个问题</h2>
+<p>最直觉的实现是：请求进来时按 <code>max_seq_len</code> 预留一段连续显存，用完释放。它有三个问题：</p>
+<ul>
+<li><strong>过预留。</strong> 实际生成长度通常远小于上限，预留的那部分在整个请求期间都不能给别人用；</li>
+<li><strong>碎片。</strong> 请求长度参差不齐，连续分配会产生外部碎片；剩下的零散空间放不下新请求，只能降 batch；</li>
+<li><strong>不可预测。</strong> 长度到运行时才知道，分配器无法像静态规划那样提前装箱。</li>
+</ul>
+<p>论文把这三点概括为：KV cache「huge and grows and shrinks dynamically」，管理不当时会被碎片与冗余副本严重浪费，直接限制 batch size。</p>
+<h2 id="pagedattention把-kv-当虚拟内存">PagedAttention：把 KV 当虚拟内存</h2>
+<p>PagedAttention 的思路是把操作系统那套「虚拟内存 + 分页」搬进注意力：<strong>逻辑上连续，物理上分块</strong>。</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>逻辑 KV 序列      block 0   block 1   block 2 ...</span></span>
+<span class="line"><span>                   │         │         │</span></span>
+<span class="line"><span>block table        ▼         ▼         ▼</span></span>
+<span class="line"><span>物理块池          #7        #2        #9        ← 可以任意散落、随时分配</span></span></code></pre>
+<ul>
+<li>块大小固定（常见取值是 16 个 token），按需分配、按需增长；</li>
+<li>每个请求维护一张 <strong>block table</strong>，把逻辑块号映射到物理块号；注意力 kernel 顺着表读块；</li>
+<li>未分配的块根本不存在，所以<strong>过预留消失</strong>；</li>
+<li>浪费上界变成「每个请求最后一个未满的块」：上面那个 7B 配置里，16 token 一块就是每块 8 MiB，最多浪费不到一块；</li>
+<li>块表天然支持<strong>共享</strong>：并行采样、beam search 的多个分支引用同一批物理块，用引用计数 + 写时复制（COW）保证分叉后互不影响；前缀相同的不同请求也可以直接共享前缀块。</li>
+</ul>
+<p>vLLM 在论文里报告的是「near-zero waste」与请求内/跨请求的灵活共享，吞吐相对 FasterTransformer / Orca 提升 <strong>2–4×</strong>（同延迟水平），序列越长、模型越大、解码算法越复杂，收益越明显。</p>
+<h2 id="规划视角四个决策">规划视角：四个决策</h2>
+<p>把 KV cache 当成内存规划问题，决策可以拆成四类——它们和静态 arena 的决策长得像，但都是<strong>在线</strong>的：</p>
+<table>
+<thead>
+<tr>
+<th>决策</th>
+<th>静态 arena</th>
+<th>KV cache</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分配</td>
+<td>编译期定 offset</td>
+<td>运行时按请求、按块分配</td>
+</tr>
+<tr>
+<td>复用</td>
+<td>时间不重叠即可复用</td>
+<td>同一时刻跨请求共享（前缀 / 分叉）</td>
+</tr>
+<tr>
+<td>驱逐</td>
+<td>不存在</td>
+<td>内存不足时抢占：换出到 CPU，或丢弃后重算</td>
+</tr>
+<tr>
+<td>放置</td>
+<td>单设备地址空间</td>
+<td>本地 / 分层 / 远端，由带宽与容量决定</td>
+</tr>
+</tbody>
+</table>
+<p>KV cache 综述用四个轴来分类 30 多个系统：<strong>locality、lifetime、ownership、substrate</strong>，并归纳出五种架构原型（local-paged、disaggregated-pipeline、shared-store、memory-pool、hybrid-tier）。其中 lifetime 轴与编译器的 liveness 分析同源，ownership 轴——谁拥有、谁共享、谁负责释放——在分布式场景里解释了大部分设计差异。</p>
+<h2 id="与-dsa-的对比">与 DSA 的对比</h2>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>静态激活 arena</th>
+<th>KV cache</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生命周期</td>
+<td>编译期已知的区间</td>
+<td>运行时才知道（请求到达、生成长度）</td>
+</tr>
+<tr>
+<td>大小</td>
+<td>静态 shape</td>
+<td>随 token 单调增长</td>
+</tr>
+<tr>
+<td>复用方式</td>
+<td>生命周期不重叠</td>
+<td>同一时刻共享同一份数据</td>
+</tr>
+<tr>
+<td>分配粒度</td>
+<td>任意大小，按对齐</td>
+<td>固定大小的块</td>
+</tr>
+<tr>
+<td>元数据</td>
+<td>一个 offset</td>
+<td>block table</td>
+</tr>
+<tr>
+<td>失败处理</td>
+<td>峰值变大，仍然合法</td>
+<td>抢占、拒绝请求，或降 batch</td>
+</tr>
+<tr>
+<td>目标</td>
+<td>最小峰值</td>
+<td>吞吐 / 延迟 / 公平性</td>
+</tr>
+</tbody>
+</table>
+<p>这张表解释了为什么 <a href="/passatlas/planning/arena/">静态可认证的规划</a> 帮不上忙：编译期看不见请求，生命周期不是区间而是「从现在到结束」。<strong>能提前做的只有接口</strong>——把分配器做成 block manager，让编译期生成的 kernel 接受一张块表，而不是一段连续地址。</p>
+<h2 id="和常量内存刚好相反">和常量内存刚好相反</h2>
+<p>整个版块里，只有两类内存不是「图里的激活」：</p>
+<ul>
+<li><strong>常量（权重）</strong>：只读、全程驻留、所有请求共享，规划器只能决定它放在哪，不能复用——见 <a href="/passatlas/planning/constants/">Constants</a>；</li>
+<li><strong>KV cache</strong>：可写、请求级生命周期、随 token 增长，规划器只能决定怎么分块、共享与驱逐。</li>
+</ul>
+<p>两者都不是 DSA 意义上的「装箱」对象，但都影响真实系统的峰值内存。理解这一点，才能解释为什么编译器的内存规划只优化了设备内存的一部分。</p>
+<h2 id="自己跑一遍">自己跑一遍</h2>
+<p>下面这段只做算术，用来估算任意配置的 KV cache 压力：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="python"><code><span class="line"><span style="color:#0D6E66">def</span><span style="color:#AD1036"> kv_bytes</span><span style="color:#5C6472">(</span><span style="color:#0A5F8F">layers</span><span style="color:#5C6472">,</span><span style="color:#0A5F8F"> heads</span><span style="color:#5C6472">,</span><span style="color:#0A5F8F"> head_dim</span><span style="color:#5C6472">,</span><span style="color:#0A5F8F"> tokens</span><span style="color:#5C6472">,</span><span style="color:#0A5F8F"> bytes_per_elem</span><span style="color:#B5450B">=</span><span style="color:#6330C4">2</span><span style="color:#5C6472">):</span></span>
+<span class="line"><span style="color:#B5450B">    return</span><span style="color:#6330C4"> 2</span><span style="color:#B5450B"> *</span><span style="color:#2C313B"> layers </span><span style="color:#B5450B">*</span><span style="color:#2C313B"> heads </span><span style="color:#B5450B">*</span><span style="color:#2C313B"> head_dim </span><span style="color:#B5450B">*</span><span style="color:#2C313B"> bytes_per_elem </span><span style="color:#B5450B">*</span><span style="color:#2C313B"> tokens</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#2C313B">per_token </span><span style="color:#B5450B">=</span><span style="color:#2C313B"> kv_bytes</span><span style="color:#5C6472">(</span><span style="color:#6330C4">32</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 32</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 128</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 1</span><span style="color:#5C6472">)</span></span>
+<span class="line"><span style="color:#AD1036">print</span><span style="color:#5C6472">(</span><span style="color:#0D6E66">f&quot;per token: </span><span style="color:#6330C4">{</span><span style="color:#2C313B">per_token </span><span style="color:#B5450B">/</span><span style="color:#6330C4"> 1024</span><span style="color:#0D6E66">:.0f</span><span style="color:#6330C4">}</span><span style="color:#0D6E66"> KiB&quot;</span><span style="color:#5C6472">)</span></span>
+<span class="line"><span style="color:#B5450B">for</span><span style="color:#2C313B"> ctx </span><span style="color:#B5450B">in</span><span style="color:#5C6472"> (</span><span style="color:#6330C4">4096</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 8192</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 32768</span><span style="color:#5C6472">):</span></span>
+<span class="line"><span style="color:#AD1036">    print</span><span style="color:#5C6472">(</span><span style="color:#0D6E66">f&quot;</span><span style="color:#6330C4">{</span><span style="color:#2C313B">ctx</span><span style="color:#0D6E66">:&gt;5</span><span style="color:#6330C4">}</span><span style="color:#0D6E66"> tokens: </span><span style="color:#6330C4">{</span><span style="color:#2C313B">kv_bytes</span><span style="color:#5C6472">(</span><span style="color:#6330C4">32</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 32</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 128</span><span style="color:#5C6472">,</span><span style="color:#2C313B"> ctx</span><span style="color:#5C6472">)</span><span style="color:#B5450B"> /</span><span style="color:#6330C4"> 2</span><span style="color:#B5450B">**</span><span style="color:#6330C4">30</span><span style="color:#0D6E66">:.1f</span><span style="color:#6330C4">}</span><span style="color:#0D6E66"> GiB&quot;</span><span style="color:#5C6472">)</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6F6759;font-style:italic"># 假设一次服务 8 个 4K 请求：KV cache 总量是这个数的 8 倍</span></span>
+<span class="line"><span style="color:#AD1036">print</span><span style="color:#5C6472">(</span><span style="color:#0D6E66">f&quot;8 requests @4K: </span><span style="color:#6330C4">{8</span><span style="color:#B5450B"> *</span><span style="color:#2C313B"> kv_bytes</span><span style="color:#5C6472">(</span><span style="color:#6330C4">32</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 32</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 128</span><span style="color:#5C6472">,</span><span style="color:#6330C4"> 4096</span><span style="color:#5C6472">)</span><span style="color:#B5450B"> /</span><span style="color:#6330C4"> 2</span><span style="color:#B5450B">**</span><span style="color:#6330C4">30</span><span style="color:#0D6E66">:.1f</span><span style="color:#6330C4">}</span><span style="color:#0D6E66"> GiB&quot;</span><span style="color:#5C6472">)</span></span></code></pre>
+<p>输出：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>per token: 512 KiB</span></span>
+<span class="line"><span> 4096 tokens: 2.0 GiB</span></span>
+<span class="line"><span> 8192 tokens: 4.0 GiB</span></span>
+<span class="line"><span>32768 tokens: 16.0 GiB</span></span>
+<span class="line"><span>8 requests @4K: 16.0 GiB</span></span></code></pre>
+<p>把 <code>layers / heads / head_dim</code> 换成你手上的模型配置，就能得到该模型每 token 的 KV 开销——这个数字除以块大小，就是分页方案里一个块的大小；乘以并发数，就是 serving 的 KV 容量下限。</p></div><section class="plan__sources" aria-labelledby="sources-title" data-astro-cid-wrrt6fxi><h2 id="sources-title" data-astro-cid-wrrt6fxi>资料来源</h2><ul class="plan__source-list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="https://arxiv.org/abs/2309.06180" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>PagedAttention / vLLM · Efficient Memory Management for Large Language Model Serving with PagedAttention (arXiv:2309.06180) ↗</a></li><li data-astro-cid-wrrt6fxi><a href="https://arxiv.org/abs/2607.02574" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>KV cache 管理综述 · locality / lifetime / ownership / substrate 四轴 (arXiv:2607.02574) ↗</a></li></ul></section><nav class="others" aria-labelledby="others-title" data-astro-cid-wrrt6fxi><h2 id="others-title" data-astro-cid-wrrt6fxi>其它 Planning 页面</h2><ul class="others__list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/overview/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Memory Planning</span><span class="others__sub" data-astro-cid-wrrt6fxi>从生命周期到地址</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/dsa/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Storage Allocation</span><span class="others__sub" data-astro-cid-wrrt6fxi>DSA 的近似比链条</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/static/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Static Planners</span><span class="others__sub" data-astro-cid-wrrt6fxi>编译期把 offset 算死</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/arena/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Certified Arena</span><span class="others__sub" data-astro-cid-wrrt6fxi>可认证的静态规划</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/runtime/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Runtime Reuse</span><span class="others__sub" data-astro-cid-wrrt6fxi>队列进度就是回收时钟</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/systems/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Systems</span><span class="others__sub" data-astro-cid-wrrt6fxi>调度即规划、契约与切分</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/lattice/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>LATTICE</span><span class="others__sub" data-astro-cid-wrrt6fxi>规划是调度的契约</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/constants/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Constants</span><span class="others__sub" data-astro-cid-wrrt6fxi>规划管不到的 99%</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/bench/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Benchmarks</span><span class="others__sub" data-astro-cid-wrrt6fxi>装箱质量、真实负载与调度契约</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/reading-map/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Reading Map</span><span class="others__sub" data-astro-cid-wrrt6fxi>15 篇文献与四条路线</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li></ul></nav><nav class="pager" aria-label="上一篇 / 下一篇" data-astro-cid-wrrt6fxi><a class="pager__item" href="/passatlas/planning/runtime/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>← 上一篇</span><span class="pager__name" data-astro-cid-wrrt6fxi>Runtime Reuse</span></a><a class="pager__item pager__item--next" href="/passatlas/planning/systems/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>下一篇 →</span><span class="pager__name" data-astro-cid-wrrt6fxi>Systems</span></a></nav><p class="plan__edit" data-astro-cid-wrrt6fxi><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/planning/zh/kv-cache.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>发现错误？在 GitHub 上编辑这一页 ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="页脚导航" data-astro-cid-nns7i3if><a href="/passatlas/passes/" data-astro-cid-nns7i3if>图鉴目录</a><a href="/passatlas/ir/" data-astro-cid-nns7i3if>CFG 实验室</a><a href="/passatlas/about/" data-astro-cid-nns7i3if>关于本站</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM Pass 官方文档<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM 源码<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>目标版本</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>内容许可</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>构建</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>写给想知道「IR 为什么变了」的人。</span></div></footer></body></html>

@@ -1,0 +1,197 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Benchmarks · Packing quality, real workloads, and contracts · PassAtlas</title><meta name="description" content="Three sets of experiments: on 7 DSA instances the greedy best-fit spends 10.3% more peak memory on average and 32.5% in the worst case, while the exact solution sits on the lower bound throughout but is 750× slower; on 3 real MLIR workloads the arena planner hits the lower bound every time (H = P); in a 15-command LATTICE reproduction, deleting one reuse constraint immediately produces an ownership violation."><link rel="canonical" href="https://whiteice1024.github.io/passatlas/en/planning/bench/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/planning/bench/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/planning/bench/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/planning/bench/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="en_US"><meta property="og:locale:alternate" content="zh_CN"><meta property="og:title" content="Benchmarks · Packing quality, real workloads, and contracts · PassAtlas"><meta property="og:description" content="Three sets of experiments: on 7 DSA instances the greedy best-fit spends 10.3% more peak memory on average and 32.5% in the worst case, while the exact solution sits on the lower bound throughout but is 750× slower; on 3 real MLIR workloads the arena planner hits the lower bound every time (H = P); in a 15-command LATTICE reproduction, deleting one reuse constraint immediately produces an ownership violation."><meta property="og:url" content="https://whiteice1024.github.io/passatlas/en/planning/bench/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="Benchmarks · Packing quality, real workloads, and contracts · PassAtlas"><meta name="twitter:description" content="Three sets of experiments: on 7 DSA instances the greedy best-fit spends 10.3% more peak memory on average and 32.5% in the worst case, while the exact solution sits on the lower bound throughout but is 750× slower; on 3 real MLIR workloads the arena planner hits the lower bound every time (H = P); in a 15-command LATTICE reproduction, deleting one reuse constraint immediately produces an ownership violation."><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><style>.plan[data-astro-cid-wrrt6fxi]{padding-top:28px}.crumbs[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--faint);flex-wrap:wrap;align-items:center;gap:8px;font-size:11.5px;display:flex}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted);text-decoration:none}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{color:var(--accent-strong);text-decoration:underline}.plan__head[data-astro-cid-wrrt6fxi]{border-bottom:1px solid var(--line);max-width:860px;margin-top:26px;padding-bottom:clamp(24px,4vw,36px)}.plan__title[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:-.035em;color:var(--ink);margin-top:10px;font-size:clamp(32px,5.6vw,52px);font-weight:600}.plan__sub[data-astro-cid-wrrt6fxi]{font-family:var(--font-display);color:var(--muted);margin-top:6px;font-size:clamp(17px,2vw,20px)}.plan__summary[data-astro-cid-wrrt6fxi]{max-width:740px;margin-top:16px}.plan__body[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);margin-top:clamp(34px,5vw,52px)}.plan__sources[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb, var(--surface) 70%, transparent);margin-top:32px;padding:18px 20px}.plan__sources[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{letter-spacing:.04em;text-transform:uppercase;color:var(--faint);font-size:15px;font-family:var(--font-mono);font-weight:500}.plan__source-list[data-astro-cid-wrrt6fxi]{gap:6px;margin:12px 0 0;padding:0;font-size:13px;list-style:none;display:grid}.plan__source-list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--accent-strong);word-break:break-word}.others[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);margin-top:36px;padding-top:24px}.others[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{font-size:18px}.others__list[data-astro-cid-wrrt6fxi]{gap:8px;margin:12px 0 0;padding:0;list-style:none;display:grid}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);align-items:baseline;gap:12px;padding:10px 12px;text-decoration:none;display:flex}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);color:var(--accent-strong)}.others__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);font-size:13px;font-weight:600}.others__sub[data-astro-cid-wrrt6fxi]{color:var(--muted);font-size:12.5px}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]>span[data-astro-cid-wrrt6fxi]:last-child{margin-left:auto}.pager[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);grid-template-columns:1fr 1fr;gap:14px;margin-top:40px;padding-top:24px;display:grid}.pager__item[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:border-color .18s var(--ease), transform .18s var(--ease);gap:4px;padding:14px 16px;text-decoration:none;display:grid}.pager__item[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);transform:translateY(-2px)}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:right}.pager__dir[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:.08em;color:var(--faint);font-size:10.5px}.pager__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--ink);font-size:16px}.plan__edit[data-astro-cid-wrrt6fxi]{color:var(--faint);margin-top:26px;font-size:12.5px}.plan__edit[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted)}@media (width<=560px){.pager[data-astro-cid-wrrt6fxi]{grid-template-columns:1fr}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:left}}
+</style><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">Skip to content</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/en/" aria-label="PassAtlas home" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass Atlas</span></span></a><nav class="nav" aria-label="Main navigation" data-astro-cid-fzpbxy5g><a href="/passatlas/en/passes/" data-astro-cid-fzpbxy5g>Passes</a><a href="/passatlas/en/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/en/iree/" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/en/planning/" aria-current="page" data-astro-cid-fzpbxy5g>Planning</a><a href="/passatlas/en/ir/" data-astro-cid-fzpbxy5g>Lab</a><a href="/passatlas/en/about/" data-astro-cid-fzpbxy5g>About</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="Select language: English" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>English</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>EN</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="Select language" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/planning/bench/" hreflang="zh-CN" lang="zh-CN" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/planning/bench/" hreflang="en" lang="en" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>Current language</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="plan" data-astro-cid-wrrt6fxi><div class="container" data-astro-cid-wrrt6fxi><nav class="crumbs" aria-label="Breadcrumbs" data-astro-cid-wrrt6fxi><a href="/passatlas/en/" data-astro-cid-wrrt6fxi>PassAtlas</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><a href="/passatlas/en/planning/" data-astro-cid-wrrt6fxi>Planning</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><span aria-current="page" data-astro-cid-wrrt6fxi>Benchmarks</span></nav><header class="plan__head" data-astro-cid-wrrt6fxi><p class="eyebrow" data-astro-cid-wrrt6fxi>PLANNING · 10</p><h1 class="plan__title" data-astro-cid-wrrt6fxi>Benchmarks</h1><p class="plan__sub" data-astro-cid-wrrt6fxi>Packing quality, real workloads, and contracts</p><p class="lead plan__summary" data-astro-cid-wrrt6fxi>Three sets of experiments: on 7 DSA instances the greedy best-fit spends 10.3% more peak memory on average and 32.5% in the worst case, while the exact solution sits on the lower bound throughout but is 750× slower; on 3 real MLIR workloads the arena planner hits the lower bound every time (H = P); in a 15-command LATTICE reproduction, deleting one reuse constraint immediately produces an ownership violation.</p></header><div class="prose plan__body" data-astro-cid-wrrt6fxi><h2 id="three-experiments-three-conventions">Three experiments, three conventions</h2>
+<p>The numbers quoted in this section come from three sets of experiments in this workspace, each answering a question at a different level:</p>
+<table>
+<thead>
+<tr>
+<th>Experiment</th>
+<th>Subject</th>
+<th>Question</th>
+<th>Scale</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DSA benchmark</td>
+<td>7 synthetic instances</td>
+<td>How much worse is the packing? What does the exact solution cost?</td>
+<td>n = 50–500</td>
+</tr>
+<tr>
+<td>Real workloads</td>
+<td>3 MLIR workloads</td>
+<td>How much is saved end to end? At which layer?</td>
+<td>21–37 nodes</td>
+</tr>
+<tr>
+<td>LATTICE reproduction</td>
+<td>A synthetic DAG of 15 commands</td>
+<td>What happens when planning and scheduling constrain each other?</td>
+<td>5 buffers</td>
+</tr>
+</tbody>
+</table>
+<p><strong>State the conventions first, or the numbers will mislead.</strong> All three experiments count only the <strong>static explicit payload</strong>: no backend workspace, no allocator metadata, no alignment padding, and no kernel execution, so arena capacity is not the real peak on the device. Also, the DSA benchmark uses open intervals <code>(ts, te)</code> while the planner uses closed intervals <code>[birth, last]</code>, so the two sets of numbers cannot be lined up directly.</p>
+<h2 id="experiment-1-packing-quality">Experiment 1: packing quality</h2>
+<p>7 instances with fixed seeds 1–7; the three algorithms are interval colouring (the optimal colouring when sizes are equal), the CP-SAT exact solution (fixed intervals on the time axis + <code>AddNoOverlap2D</code>, with a 20 s cap), and an event-driven best-fit greedy. The lower bound <code>L</code> is the scan-line maximum simultaneous load, and fragmentation is defined as the actual peak minus the lower bound.</p>
+<table>
+<thead>
+<tr>
+<th>Instance</th>
+<th style="text-align:right">Lower bound L</th>
+<th style="text-align:right">CP-SAT</th>
+<th style="text-align:right">best-fit</th>
+<th style="text-align:right">best-fit gap</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>uniform_n50</td>
+<td style="text-align:right">160</td>
+<td style="text-align:right">160</td>
+<td style="text-align:right">160</td>
+<td style="text-align:right">0%</td>
+</tr>
+<tr>
+<td>uniform_n200</td>
+<td style="text-align:right">576</td>
+<td style="text-align:right">576</td>
+<td style="text-align:right">576</td>
+<td style="text-align:right">0%</td>
+</tr>
+<tr>
+<td>varied_n50</td>
+<td style="text-align:right">1488</td>
+<td style="text-align:right">1488</td>
+<td style="text-align:right">1648</td>
+<td style="text-align:right">10.75%</td>
+</tr>
+<tr>
+<td>varied_n200</td>
+<td style="text-align:right">3600</td>
+<td style="text-align:right">3600</td>
+<td style="text-align:right">4240</td>
+<td style="text-align:right">17.78%</td>
+</tr>
+<tr>
+<td>varied_n500</td>
+<td style="text-align:right">5392</td>
+<td style="text-align:right">5392</td>
+<td style="text-align:right">5856</td>
+<td style="text-align:right">8.61%</td>
+</tr>
+<tr>
+<td>transformer_L8</td>
+<td style="text-align:right">1280</td>
+<td style="text-align:right">1280</td>
+<td style="text-align:right">1312</td>
+<td style="text-align:right">2.50%</td>
+</tr>
+<tr>
+<td>transformer_L16</td>
+<td style="text-align:right">1280</td>
+<td style="text-align:right">1280</td>
+<td style="text-align:right">1696</td>
+<td style="text-align:right"><strong>32.50%</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Instance sizes range from 50 to 500 buffers (<code>uniform_*</code> is equal-sized, <code>varied_*</code> mixes 5 sizes, <code>transformer_L*</code> is an 8/16-layer transformer shape); CP-SAT timings are recorded only on two representative instances:</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>Instance        CP-SAT time     best-fit time</span></span>
+<span class="line"><span>uniform_n200    153.51 ms       0.72 ms</span></span>
+<span class="line"><span>varied_n500    2798.36 ms       3.73 ms</span></span></code></pre>
+<p>Three conclusions:</p>
+<ul>
+<li><strong>The exact solution sits on the lower bound on every instance</strong> (7/7, gap 0.00%). That says the scan-line lower bound is tight, and that the generator did not produce instances where the bound is unreachable — this is an observation, not a theorem.</li>
+<li><strong>The cost of greed is real and unstable</strong>: 10.3% more peak memory on average, 32.50% in the worst case (transformer_L16), 0% at best. A real planner must carry a “hit the lower bound” certificate as a backstop, otherwise it cannot tell how far from optimal it is.</li>
+<li><strong>The exact solution explodes in cost</strong>: at n = 500, CP-SAT takes 2798 ms and the greedy only 3.73 ms, about <strong>750×</strong>; for equal sizes at n = 200, interval colouring takes 0.1 ms and CP-SAT 153.51 ms, about <strong>1550×</strong>. The production path should be “heuristic + certification”, not “solver”.</li>
+</ul>
+<h2 id="experiment-2-planning-on-real-workloads">Experiment 2: planning on real workloads</h2>
+<p>One ExportedProgram forks into two chains: one does pure static analysis with PyTorch FX (<code>node.meta[&#39;val&#39;]</code> gives shape/dtype → bytes), the other goes <code>linalg-on-tensors</code> → <code>one-shot-bufferize</code> → the Memory Plan v1 planner. Both sides run the same aligned first-fit engine, so the difference comes from the <strong>tensor set itself</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Workload</th>
+<th>FX temps / cumulative</th>
+<th>MLIR temps / cumulative</th>
+<th style="text-align:right">Final arena</th>
+<th style="text-align:right">Total reduction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>sequential_chain</td>
+<td>14 / 606,208 B</td>
+<td>4 / 212,992 B</td>
+<td style="text-align:right">98,304 B</td>
+<td style="text-align:right"><strong>83.78%</strong></td>
+</tr>
+<tr>
+<td>parallel_fanout</td>
+<td>18 / 442,368 B</td>
+<td>12 / 327,680 B</td>
+<td style="text-align:right">172,032 B</td>
+<td style="text-align:right">61.11%</td>
+</tr>
+<tr>
+<td>mixed_pipeline</td>
+<td>24 / 376,832 B</td>
+<td>16 / 270,336 B</td>
+<td style="text-align:right">81,920 B</td>
+<td style="text-align:right">78.26%</td>
+</tr>
+</tbody>
+</table>
+<p>Split the savings into two layers (A → B is in-place folding by bufferize, B → C is arena reuse):</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>sequential_chain   −64.86% (A→B) + −53.85% (B→C) = −83.78%</span></span>
+<span class="line"><span>parallel_fanout    −25.93% (A→B) + −47.50% (B→C) = −61.11%</span></span>
+<span class="line"><span>mixed_pipeline     −28.26% (A→B) + −69.70% (B→C) = −78.26%</span></span></code></pre>
+<p>Three observations:</p>
+<ul>
+<li><strong>The contribution of bufferize folding is badly underestimated.</strong> All of sequential_chain’s peak drop happens in A→B; looking only at the planner misses close to 2/3 of the savings.</li>
+<li><strong>Some workloads have no room to compress at all.</strong> parallel_fanout has 6 outputs alive at the same time, so the peak <code>P</code> itself is already high and bufferize’s peak drop is 0; its bottleneck is parallelism, not planning quality.</li>
+<li><strong>mixed_pipeline has the highest arena reuse</strong> (69.70%), because its lifetime shapes are the most irregular and leave the most room for reuse.</li>
+</ul>
+<p>Three workloads, six combinations across both sides, all satisfy <strong>H = P</strong> — every one gets an optimality certificate. Certification scale and time:</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>workload        certified_uses  windows  max_window_views  processed_facts  plan time</span></span>
+<span class="line"><span>sequential_chain        18           1            4                216         0.0068 s</span></span>
+<span class="line"><span>parallel_fanout         41           1           12               1008         0.0074 s</span></span>
+<span class="line"><span>mixed_pipeline          54           1           16               1760         0.1525 s</span></span></code></pre>
+<p>End to end (including export and lowering) the times are 0.1179 / 0.0691 / 1.2928 s. There is also a spec simulator that shares no code with the planner and recomputes offset by offset; its result agrees with the implementation. After the rewrite the compute op count is unchanged (<code>linalg.matmul</code> 4, <code>linalg.generic</code> 10, <code>arith.mulf</code> 8), <code>memref.alloc</code> drops from 5 to 2 (one arena + the escaping output), and 4 <code>memref.view</code> plus 1 <code>memref.dealloc</code> are added.</p>
+<h2 id="experiment-3-lattice-reproduction">Experiment 3: LATTICE reproduction</h2>
+<p>Algorithms 1–3 from the LATTICE paper were turned into a runnable Python translation (the algorithms themselves are on the <a href="/passatlas/en/planning/lattice/">LATTICE page</a>): a synthetic DAG of 15 commands and 5 buffers, with the on-chip capacities scaled down from Table II of the paper to L1 = 768, UB = 256, L0A–L0C = 128.</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>MPAS   logical peak 2048 → 1024 (halved)</span></span>
+<span class="line"><span>DLR    7 residencies (incl. history), SPILL_OUT 2 times, extra DDR traffic 4696</span></span>
+<span class="line"><span>       (1174 each = 150 + 2×512), physical residency peak M_res = 640 ≤ 768</span></span>
+<span class="line"><span>       E_reuse 5 constraints, |Λ*| = 12 (e15…e26, incl. MTE3 / MTE2 with 1174 latency each)</span></span>
+<span class="line"><span>       plan-level verification PASS</span></span>
+<span class="line"><span>CPE    Freeze 3802 → 3208 ms (−15.6%), trace only freeze→seed</span></span>
+<span class="line"><span>       no swap accepted, timing-level verification PASS</span></span>
+<span class="line"><span>diag   ignoring E_reuse immediately produces 1 ownership violation → verifier rejects</span></span></code></pre>
+<p>These numbers answer the section’s core question: <strong>why the planning result has to become a contract.</strong> MPAS halves the logical peak by reordering; but after the reordering, the original address reuse constraints (<code>E_reuse</code>) become an invariant that must be preserved — delete them, and the “faster” schedule is immediately not executable.</p>
+<p><strong>Mind the scale</strong>: this is a synthetic instance of 15 commands, and the numbers belong to this instance only. The paper’s scale is 6 Da Vinci traces: 82,470 commands, 165,562 edges, 25,920 explicit allocations and 550,492 reuse constraints, where ignoring the constraints produces 36,399 violations. The paper-level result is 24/24 metrics optimal or tied-best, and against the strongest baseline peak memory −18.3%, DDR traffic −20.4%, spills −14.1%, makespan −16.3%, with CPE another −12.1% — those can only be attributed to the paper, not written up as reproduction results.</p>
+<h2 id="how-to-reproduce">How to reproduce</h2>
+<p>The scripts for the three experiments live in this workspace (<code>dsa_benchmark.py</code>, <code>memory_planning_test/run_comparison.py</code>, <code>lattice_demo/demo.py</code>) and are not published with the site. The environment is Python 3.11.15 + torch 2.8.0 + the project’s vendored torch-mlir (2026-11-01), with planning window <code>W = 128</code>. To verify the DSA set yourself, <a href="/passatlas/en/planning/dsa/">Storage Allocation</a> ends with a 20-line standalone implementation that depends on no library; to verify the certification mechanism, <a href="/passatlas/en/planning/arena/">Certified Arena</a> gives the complete fixed-point equations.</p>
+<h2 id="conclusion">Conclusion</h2>
+<p>Together the three experiments form a complete chain of evidence:</p>
+<ol>
+<li><strong>The optimum is reachable</strong>: on real workloads <code>H = P</code>, and the planner really does hit the theoretical lower bound;</li>
+<li><strong>Heuristics have a cost</strong>: on pure DSA instances the greedy spends 10.3% more on average, so a certificate is needed as a backstop;</li>
+<li><strong>The exact solution is not for production</strong>: 750–1550× slower, suitable only for small-instance comparison;</li>
+<li><strong>Planning is not everything</strong>: bufferize folding is often worth more than packing;</li>
+<li><strong>Cooperation earns more</strong>: once planning becomes a scheduling contract, LATTICE can push makespan down another 12.1%.</li>
+</ol></div><section class="plan__sources" aria-labelledby="sources-title" data-astro-cid-wrrt6fxi><h2 id="sources-title" data-astro-cid-wrrt6fxi>Sources</h2><ul class="plan__source-list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="https://arxiv.org/abs/2607.17422" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>LATTICE · unified scheduling, memory planning and pipeline restructuring (arXiv:2607.17422) ↗</a></li></ul></section><nav class="others" aria-labelledby="others-title" data-astro-cid-wrrt6fxi><h2 id="others-title" data-astro-cid-wrrt6fxi>Other Planning pages</h2><ul class="others__list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/overview/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Memory Planning</span><span class="others__sub" data-astro-cid-wrrt6fxi>From lifetimes to addresses</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/dsa/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Storage Allocation</span><span class="others__sub" data-astro-cid-wrrt6fxi>The DSA approximation chain</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/static/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Static Planners</span><span class="others__sub" data-astro-cid-wrrt6fxi>Offsets fixed at compile time</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/arena/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Certified Arena</span><span class="others__sub" data-astro-cid-wrrt6fxi>Planning you can certify</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/runtime/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Runtime Reuse</span><span class="others__sub" data-astro-cid-wrrt6fxi>Queue progress as the reclaim clock</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/kv-cache/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>KV Cache</span><span class="others__sub" data-astro-cid-wrrt6fxi>Request lifetimes and paging</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/systems/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Systems</span><span class="others__sub" data-astro-cid-wrrt6fxi>Contracts, schedules, and granularity</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/lattice/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>LATTICE</span><span class="others__sub" data-astro-cid-wrrt6fxi>Planning as a scheduling contract</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/constants/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Constants</span><span class="others__sub" data-astro-cid-wrrt6fxi>The 99% planning cannot touch</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/reading-map/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Reading Map</span><span class="others__sub" data-astro-cid-wrrt6fxi>Fifteen works, four routes</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li></ul></nav><nav class="pager" aria-label="Previous / next page" data-astro-cid-wrrt6fxi><a class="pager__item" href="/passatlas/en/planning/constants/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>← Previous</span><span class="pager__name" data-astro-cid-wrrt6fxi>Constants</span></a><a class="pager__item pager__item--next" href="/passatlas/en/planning/reading-map/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>Next →</span><span class="pager__name" data-astro-cid-wrrt6fxi>Reading Map</span></a></nav><p class="plan__edit" data-astro-cid-wrrt6fxi><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/planning/en/bench.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>Found a mistake? Edit this page on GitHub ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="Footer navigation" data-astro-cid-nns7i3if><a href="/passatlas/en/passes/" data-astro-cid-nns7i3if>Pass index</a><a href="/passatlas/en/ir/" data-astro-cid-nns7i3if>CFG lab</a><a href="/passatlas/en/about/" data-astro-cid-nns7i3if>About this site</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM pass documentation<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM source<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>Target version</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>License</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>Built with</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>For everyone who wants to know why the IR changed.</span></div></footer></body></html>

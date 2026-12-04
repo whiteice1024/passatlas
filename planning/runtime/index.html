@@ -1,0 +1,133 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Runtime Reuse · 队列进度就是回收时钟 · PassAtlas</title><meta name="description" content="动态尺寸、后端 workspace 与异步执行让编译期算不准，于是把 offset 留给运行时：分配与释放绑到设备队列的时间线上，一块内存能否零同步复用，由它的 death frontier 是否被支配决定。ringbuffer 不是循环数组，而是多轴向量时钟。"><link rel="canonical" href="https://whiteice1024.github.io/passatlas/planning/runtime/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/planning/runtime/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/planning/runtime/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/planning/runtime/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="zh_CN"><meta property="og:locale:alternate" content="en_US"><meta property="og:title" content="Runtime Reuse · 队列进度就是回收时钟 · PassAtlas"><meta property="og:description" content="动态尺寸、后端 workspace 与异步执行让编译期算不准，于是把 offset 留给运行时：分配与释放绑到设备队列的时间线上，一块内存能否零同步复用，由它的 death frontier 是否被支配决定。ringbuffer 不是循环数组，而是多轴向量时钟。"><meta property="og:url" content="https://whiteice1024.github.io/passatlas/planning/runtime/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="Runtime Reuse · 队列进度就是回收时钟 · PassAtlas"><meta name="twitter:description" content="动态尺寸、后端 workspace 与异步执行让编译期算不准，于是把 offset 留给运行时：分配与释放绑到设备队列的时间线上，一块内存能否零同步复用，由它的 death frontier 是否被支配决定。ringbuffer 不是循环数组，而是多轴向量时钟。"><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><style>.plan[data-astro-cid-wrrt6fxi]{padding-top:28px}.crumbs[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--faint);flex-wrap:wrap;align-items:center;gap:8px;font-size:11.5px;display:flex}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted);text-decoration:none}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{color:var(--accent-strong);text-decoration:underline}.plan__head[data-astro-cid-wrrt6fxi]{border-bottom:1px solid var(--line);max-width:860px;margin-top:26px;padding-bottom:clamp(24px,4vw,36px)}.plan__title[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:-.035em;color:var(--ink);margin-top:10px;font-size:clamp(32px,5.6vw,52px);font-weight:600}.plan__sub[data-astro-cid-wrrt6fxi]{font-family:var(--font-display);color:var(--muted);margin-top:6px;font-size:clamp(17px,2vw,20px)}.plan__summary[data-astro-cid-wrrt6fxi]{max-width:740px;margin-top:16px}.plan__body[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);margin-top:clamp(34px,5vw,52px)}.plan__sources[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb, var(--surface) 70%, transparent);margin-top:32px;padding:18px 20px}.plan__sources[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{letter-spacing:.04em;text-transform:uppercase;color:var(--faint);font-size:15px;font-family:var(--font-mono);font-weight:500}.plan__source-list[data-astro-cid-wrrt6fxi]{gap:6px;margin:12px 0 0;padding:0;font-size:13px;list-style:none;display:grid}.plan__source-list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--accent-strong);word-break:break-word}.others[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);margin-top:36px;padding-top:24px}.others[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{font-size:18px}.others__list[data-astro-cid-wrrt6fxi]{gap:8px;margin:12px 0 0;padding:0;list-style:none;display:grid}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);align-items:baseline;gap:12px;padding:10px 12px;text-decoration:none;display:flex}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);color:var(--accent-strong)}.others__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);font-size:13px;font-weight:600}.others__sub[data-astro-cid-wrrt6fxi]{color:var(--muted);font-size:12.5px}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]>span[data-astro-cid-wrrt6fxi]:last-child{margin-left:auto}.pager[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);grid-template-columns:1fr 1fr;gap:14px;margin-top:40px;padding-top:24px;display:grid}.pager__item[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:border-color .18s var(--ease), transform .18s var(--ease);gap:4px;padding:14px 16px;text-decoration:none;display:grid}.pager__item[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);transform:translateY(-2px)}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:right}.pager__dir[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:.08em;color:var(--faint);font-size:10.5px}.pager__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--ink);font-size:16px}.plan__edit[data-astro-cid-wrrt6fxi]{color:var(--faint);margin-top:26px;font-size:12.5px}.plan__edit[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted)}@media (width<=560px){.pager[data-astro-cid-wrrt6fxi]{grid-template-columns:1fr}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:left}}
+</style><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/" aria-label="PassAtlas 首页" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass 图鉴</span></span></a><nav class="nav" aria-label="主导航" data-astro-cid-fzpbxy5g><a href="/passatlas/passes/" data-astro-cid-fzpbxy5g>图鉴</a><a href="/passatlas/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/iree/" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/planning/" aria-current="page" data-astro-cid-fzpbxy5g>规划</a><a href="/passatlas/ir/" data-astro-cid-fzpbxy5g>实验室</a><a href="/passatlas/about/" data-astro-cid-fzpbxy5g>关于</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="选择语言: 中文" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>中文</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>中</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="选择语言" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/planning/runtime/" hreflang="zh-CN" lang="zh-CN" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>当前语言</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/planning/runtime/" hreflang="en" lang="en" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="plan" data-astro-cid-wrrt6fxi><div class="container" data-astro-cid-wrrt6fxi><nav class="crumbs" aria-label="面包屑" data-astro-cid-wrrt6fxi><a href="/passatlas/" data-astro-cid-wrrt6fxi>PassAtlas</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><a href="/passatlas/planning/" data-astro-cid-wrrt6fxi>规划</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><span aria-current="page" data-astro-cid-wrrt6fxi>Runtime Reuse</span></nav><header class="plan__head" data-astro-cid-wrrt6fxi><p class="eyebrow" data-astro-cid-wrrt6fxi>PLANNING · 05</p><h1 class="plan__title" data-astro-cid-wrrt6fxi>Runtime Reuse</h1><p class="plan__sub" data-astro-cid-wrrt6fxi>队列进度就是回收时钟</p><p class="lead plan__summary" data-astro-cid-wrrt6fxi>动态尺寸、后端 workspace 与异步执行让编译期算不准，于是把 offset 留给运行时：分配与释放绑到设备队列的时间线上，一块内存能否零同步复用，由它的 death frontier 是否被支配决定。ringbuffer 不是循环数组，而是多轴向量时钟。</p></header><div class="prose plan__body" data-astro-cid-wrrt6fxi><h2 id="静态规划不够用的三个原因">静态规划不够用的三个原因</h2>
+<p>「计划静态化」的前提是「生命周期在编译期完全可见」。真实推理栈里这三个条件经常不成立：</p>
+<ul>
+<li><strong>动态 shape。</strong> batch、序列长度、bucket 划分都要到运行时才确定；静态分析只能给出符号区间，<code>offset</code> 无法算死。</li>
+<li><strong>后端 workspace。</strong> cuBLAS / cuDNN / 自定义 kernel 会申请编译器看不见的临时空间，它的大小依赖库版本与算法选择。</li>
+<li><strong>异步与多流。</strong> SSA 顺序上不重叠的两个张量，在多条 stream 上可能同时在飞；反过来，硬件按队列推进执行，编译期的「时间」与设备上的「时间」不是一回事。</li>
+</ul>
+<p>这三件事把运行时复用推到了前台。它的核心问题不再是「怎么装箱」，而是：<strong>一块刚被释放的内存，什么时候可以安全地交给下一个请求者？</strong></p>
+<h2 id="三种运行时机制">三种运行时机制</h2>
+<table>
+<thead>
+<tr>
+<th>机制</th>
+<th>回收依据</th>
+<th>典型实现</th>
+<th>弱点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pooling / caching allocator</td>
+<td>显式 <code>free</code></td>
+<td>jemalloc、PyTorch caching allocator</td>
+<td>调用方必须正确配对；free 之后立刻可复用，但只对同进程有效</td>
+</tr>
+<tr>
+<td>Queue-ordered allocation</td>
+<td>队列完成顺序</td>
+<td><code>cuMemAllocAsync</code> / <code>cuMemFreeAsync</code> + <code>CUmemoryPool</code></td>
+<td>复用要等队列推进，可能引入等待</td>
+</tr>
+<tr>
+<td>Epoch / frontier 复用</td>
+<td>多轴进度向量</td>
+<td>IREE <code>iree_hal_pool_t</code></td>
+<td>需要维护向量时钟，实现复杂</td>
+</tr>
+</tbody>
+</table>
+<p>真正能处理多队列、多设备与分支执行的是第三种。把所有 stream / device 队列看成一个向量，每块内存在释放时记录它在每条轴上的进度，就得到一个<strong>death frontier</strong>；新请求能否零同步复用这块内存，取决于请求者自己的 frontier 是否已经支配释放时的 frontier。</p>
+<h2 id="iree-的分工编译期能算的算死算不准的留给运行时">IREE 的分工：编译期能算的算死，算不准的留给运行时</h2>
+<p>IREE 没有采用「一个全局装箱器算死所有 offset」的路线，而是把规划拆进 Stream dialect 的若干 pass（<code>compiler/src/iree/compiler/Dialect/Stream/Transforms/</code>）：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>refine-usage          全程序分析，给每个 resource 标注 lifetime</span></span>
+<span class="line"><span>                      （transient / global / external）与 usage</span></span>
+<span class="line"><span>schedule-allocation   把隐式资源管理变成显式 stream.resource.alloca /</span></span>
+<span class="line"><span>                      dealloca + !stream.timepoint 链</span></span>
+<span class="line"><span>reuse-allocations     主路径：沿 timepoint 反向找「已经 dealloca 且</span></span>
+<span class="line"><span>                      size / type / affinity 相同」的资源直接复用</span></span>
+<span class="line"><span>emplace-transients    实验性 slot 装箱：互斥分支的分配共享一个 slot，</span></span>
+<span class="line"><span>                      slot 大小取成员 conservative max</span></span>
+<span class="line"><span>pack-constants        打包常量 backing storage</span></span>
+<span class="line"><span>layout-slices         对打包后的 slice 计算对齐、padding 与 offset</span></span></code></pre>
+<p>主路径 <code>reuse-allocations</code> 的安全性不靠区间估算，而靠 <strong>SSA 支配关系 + timepoint 语义</strong>：只有当「释放一定先于复用」在时间线上成立时，两个资源才会被合并。这比区间装箱保守，但不需要猜测生命周期边界。</p>
+<p><code>emplace-transients</code> 更接近装箱：互斥分支（例如 <code>scf.if</code> 的两支）里的分配可以共享一个 slot。但它目前标注为实验性，只支持单 storage buffer、不含函数调用、只处理完全互斥的 liveness。</p>
+<p>真正的全局峰值优化不在这条链上：<strong>静态尺寸进静态规划，动态尺寸把 offset 留给运行时</strong>。这也是为什么 IREE 的 Stream 层能同时处理静态与动态 shape——它只保证「谁在什么时候活着」，不保证「地址是多少」。</p>
+<h2 id="halqueue-ordered-分配与-death-frontier">HAL：queue-ordered 分配与 death frontier</h2>
+<p>设计文档里的「Transient Tensor Ringbuffer」不是一个循环数组，而是 HAL 层的 queue-ordered 分配：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>iree_hal_device_queue_alloca()     分配绑定到设备队列的 wait/signal semaphore</span></span>
+<span class="line"><span>iree_hal_device_queue_dealloca()   释放同样排在队列时间线上</span></span></code></pre>
+<p>后端有两种落地方式：</p>
+<ul>
+<li><strong>CUDA / HIP</strong>：直接映射到 <code>cuMemAllocAsync</code> / <code>cuMemFreeAsync</code> 的设备内存池（<code>CUmemoryPool</code>）。一块内存释放后，只有该 stream 上更早的操作都执行完才可复用——硬件替我们实现了「按队列进度回收」。</li>
+<li><strong>通用软件池</strong>（<code>iree_hal_pool_t</code>）：自己管理一段连续地址，分配结果是 32 字节的 reservation：<code>{ offset, length, block_handle, slab_index }</code>。块管理用 TLSF 等策略，能否复用一块回收内存，取决于它的 <strong>death frontier</strong> 是否被请求者的 frontier 支配。</li>
+</ul>
+<p>frontier 是一个向量：<code>{ axis → value }</code>，每条执行轴一个进度值。释放时记录当时的向量，请求时比较自己的向量是否处处不落后（支配检查）。<code>acquire_reservation()</code> 返回五种结果：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>OK              回收块的 death frontier 已被支配 → 零同步复用</span></span>
+<span class="line"><span>OK_FRESH        从未用过的 offset 区间，无 frontier 需要检查</span></span>
+<span class="line"><span>OK_NEEDS_WAIT   块已给出，但上一任可能还在跑 → 队列调度器插入隐式等待</span></span>
+<span class="line"><span>EXHAUSTED       暂时没有可用块 → 等通知后重试（稳态流水线里很常见）</span></span>
+<span class="line"><span>OVER_BUDGET     请求合法但超出池预算</span></span></code></pre>
+<p>对照经典 ringbuffer，每一部分都换了个形式：</p>
+<table>
+<thead>
+<tr>
+<th>经典 ringbuffer</th>
+<th>IREE 的 pool</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>head / tail 单调递增</td>
+<td>frontier 在多条轴上单调递增</td>
+</tr>
+<tr>
+<td><code>tail − head &lt; cap</code> 判满</td>
+<td>frontier 支配检查</td>
+</tr>
+<tr>
+<td>环绕复用</td>
+<td>offset 空间的切分与回收</td>
+</tr>
+<tr>
+<td>单生产者单消费者</td>
+<td>多队列、多设备、带分支</td>
+</tr>
+</tbody>
+</table>
+<p>区别的根源是 frontier 是多轴向量：一次释放可能只推进了某一条轴，其他轴还没到，所以「能不能复用」是一个逐轴比较，而不是一个标量比较。这正是编译期静态装箱做不到的部分。</p>
+<h2 id="动态-shape-与失败模式">动态 shape 与失败模式</h2>
+<p>动态尺寸的 offset 要到运行时才知道，做法是把维度信息显式携带：IREE 在 dispatch 上用 <code>argument_dims</code> / <code>result_dims</code> 传递实际尺寸，Stream 层只负责生命周期，HAL 负责按实际大小分配。TVM Relax 走的是同一族思路：liveness 判定之后用 storage pool 回收复用的显存。</p>
+<p>失败模式也必须设计清楚：</p>
+<ul>
+<li><code>EXHAUSTED</code> 不是错误，稳态流水线里等一次通知再重试是常态；</li>
+<li><code>OVER_BUDGET</code> 是拒绝，说明规划出的预算不够，需要回到编译期调大上限或改 schedule；</li>
+<li><code>OK_NEEDS_WAIT</code> 把「内存安全」伪装成一次隐式等待，代价是延迟，换来的是不需要用户手动同步。</li>
+</ul>
+<h2 id="自己跑一遍">自己跑一遍</h2>
+<p>IREE 默认就会跑 Stream 规划。想把规划前后的 IR 打出来看：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#AD1036">iree-compile</span><span style="color:#2C313B"> --iree-hal-target-device=local</span><span style="color:#2C313B"> input.mlir</span><span style="color:#2C313B"> -o</span><span style="color:#2C313B"> out.vmfb</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6F6759;font-style:italic"># 打印 lifetime 标注之后的结果</span></span>
+<span class="line"><span style="color:#AD1036">iree-compile</span><span style="color:#2C313B"> --iree-hal-target-device=local</span><span style="color:#6330C4"> \</span></span>
+<span class="line"><span style="color:#2C313B">  --mlir-print-ir-after=iree-stream-refine-usage</span><span style="color:#2C313B"> input.mlir</span><span style="color:#B5450B"> 2&gt;</span><span style="color:#2C313B"> after-refine.mlir</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6F6759;font-style:italic"># 看某个 pass 是否在你的版本里叫这个名字</span></span>
+<span class="line"><span style="color:#AD1036">iree-compile</span><span style="color:#2C313B"> --iree-hal-target-device=local</span><span style="color:#6330C4"> \</span></span>
+<span class="line"><span style="color:#2C313B">  --mlir-print-ir-after-all</span><span style="color:#2C313B"> input.mlir</span><span style="color:#B5450B"> 2&gt;</span><span style="color:#2C313B"> all.mlir</span></span></code></pre>
+<p>dump 出来的 IR 里，<code>!stream.resource&lt;transient&gt;</code> 是参与复用的临时资源，<code>stream.resource.alloca</code> / <code>dealloca</code> 的 timepoint 链就是运行时 ringbuffer 看到的生命周期。pass 名随版本变动，用最后一条命令定位；相关源码在 <code>compiler/src/iree/compiler/Dialect/Stream/Transforms/</code> 与 <code>runtime/src/iree/hal/pool.h</code>，编译期与运行时两侧的接口只有 timepoint 一个约定。serving 侧的 KV cache 是同一族问题的另一面：生命周期由请求决定、随 token 增长，见 <a href="/passatlas/planning/kv-cache/">KV Cache</a>。</p></div><section class="plan__sources" aria-labelledby="sources-title" data-astro-cid-wrrt6fxi><h2 id="sources-title" data-astro-cid-wrrt6fxi>资料来源</h2><ul class="plan__source-list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="https://github.com/iree-org/iree/tree/main/compiler/src/iree/compiler/Dialect/Stream/Transforms" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>IREE · Stream dialect Transforms（refine-usage / reuse-allocations / emplace-transients） ↗</a></li><li data-astro-cid-wrrt6fxi><a href="https://github.com/iree-org/iree/blob/main/runtime/src/iree/hal/pool.h" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>IREE · HAL pool（reservation 与 death frontier） ↗</a></li><li data-astro-cid-wrrt6fxi><a href="https://arxiv.org/abs/2311.02103" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>TVM Relax 2023 · 端到端编译与 storage pool 复用 (arXiv:2311.02103) ↗</a></li></ul></section><nav class="others" aria-labelledby="others-title" data-astro-cid-wrrt6fxi><h2 id="others-title" data-astro-cid-wrrt6fxi>其它 Planning 页面</h2><ul class="others__list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/overview/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Memory Planning</span><span class="others__sub" data-astro-cid-wrrt6fxi>从生命周期到地址</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/dsa/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Storage Allocation</span><span class="others__sub" data-astro-cid-wrrt6fxi>DSA 的近似比链条</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/static/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Static Planners</span><span class="others__sub" data-astro-cid-wrrt6fxi>编译期把 offset 算死</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/arena/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Certified Arena</span><span class="others__sub" data-astro-cid-wrrt6fxi>可认证的静态规划</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/kv-cache/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>KV Cache</span><span class="others__sub" data-astro-cid-wrrt6fxi>请求级生命周期与分页</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/systems/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Systems</span><span class="others__sub" data-astro-cid-wrrt6fxi>调度即规划、契约与切分</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/lattice/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>LATTICE</span><span class="others__sub" data-astro-cid-wrrt6fxi>规划是调度的契约</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/constants/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Constants</span><span class="others__sub" data-astro-cid-wrrt6fxi>规划管不到的 99%</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/bench/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Benchmarks</span><span class="others__sub" data-astro-cid-wrrt6fxi>装箱质量、真实负载与调度契约</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/reading-map/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Reading Map</span><span class="others__sub" data-astro-cid-wrrt6fxi>15 篇文献与四条路线</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li></ul></nav><nav class="pager" aria-label="上一篇 / 下一篇" data-astro-cid-wrrt6fxi><a class="pager__item" href="/passatlas/planning/arena/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>← 上一篇</span><span class="pager__name" data-astro-cid-wrrt6fxi>Certified Arena</span></a><a class="pager__item pager__item--next" href="/passatlas/planning/kv-cache/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>下一篇 →</span><span class="pager__name" data-astro-cid-wrrt6fxi>KV Cache</span></a></nav><p class="plan__edit" data-astro-cid-wrrt6fxi><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/planning/zh/runtime.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>发现错误？在 GitHub 上编辑这一页 ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="页脚导航" data-astro-cid-nns7i3if><a href="/passatlas/passes/" data-astro-cid-nns7i3if>图鉴目录</a><a href="/passatlas/ir/" data-astro-cid-nns7i3if>CFG 实验室</a><a href="/passatlas/about/" data-astro-cid-nns7i3if>关于本站</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM Pass 官方文档<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM 源码<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>目标版本</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>内容许可</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>构建</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>写给想知道「IR 为什么变了」的人。</span></div></footer></body></html>

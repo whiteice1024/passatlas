@@ -1,0 +1,156 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Certified Arena · 可认证的静态规划 · PassAtlas</title><meta name="description" content="放置只要求可行，认证要求可证。对齐版双顺序 first-fit 给出 P ≤ H* ≤ H 的夹逼界，H = P 时就是最优证书；Subview 不动点分析在有限 CFG 上证明「每次访问的字节都还活着、且没有别的东西写它」。这一页是本工作区的形式化说明，不是论文。"><link rel="canonical" href="https://whiteice1024.github.io/passatlas/planning/arena/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/planning/arena/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/planning/arena/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/planning/arena/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="zh_CN"><meta property="og:locale:alternate" content="en_US"><meta property="og:title" content="Certified Arena · 可认证的静态规划 · PassAtlas"><meta property="og:description" content="放置只要求可行，认证要求可证。对齐版双顺序 first-fit 给出 P ≤ H* ≤ H 的夹逼界，H = P 时就是最优证书；Subview 不动点分析在有限 CFG 上证明「每次访问的字节都还活着、且没有别的东西写它」。这一页是本工作区的形式化说明，不是论文。"><meta property="og:url" content="https://whiteice1024.github.io/passatlas/planning/arena/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="Certified Arena · 可认证的静态规划 · PassAtlas"><meta name="twitter:description" content="放置只要求可行，认证要求可证。对齐版双顺序 first-fit 给出 P ≤ H* ≤ H 的夹逼界，H = P 时就是最优证书；Subview 不动点分析在有限 CFG 上证明「每次访问的字节都还活着、且没有别的东西写它」。这一页是本工作区的形式化说明，不是论文。"><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><style>.plan[data-astro-cid-wrrt6fxi]{padding-top:28px}.crumbs[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--faint);flex-wrap:wrap;align-items:center;gap:8px;font-size:11.5px;display:flex}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted);text-decoration:none}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{color:var(--accent-strong);text-decoration:underline}.plan__head[data-astro-cid-wrrt6fxi]{border-bottom:1px solid var(--line);max-width:860px;margin-top:26px;padding-bottom:clamp(24px,4vw,36px)}.plan__title[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:-.035em;color:var(--ink);margin-top:10px;font-size:clamp(32px,5.6vw,52px);font-weight:600}.plan__sub[data-astro-cid-wrrt6fxi]{font-family:var(--font-display);color:var(--muted);margin-top:6px;font-size:clamp(17px,2vw,20px)}.plan__summary[data-astro-cid-wrrt6fxi]{max-width:740px;margin-top:16px}.plan__body[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);margin-top:clamp(34px,5vw,52px)}.plan__sources[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb, var(--surface) 70%, transparent);margin-top:32px;padding:18px 20px}.plan__sources[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{letter-spacing:.04em;text-transform:uppercase;color:var(--faint);font-size:15px;font-family:var(--font-mono);font-weight:500}.plan__source-list[data-astro-cid-wrrt6fxi]{gap:6px;margin:12px 0 0;padding:0;font-size:13px;list-style:none;display:grid}.plan__source-list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--accent-strong);word-break:break-word}.others[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);margin-top:36px;padding-top:24px}.others[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{font-size:18px}.others__list[data-astro-cid-wrrt6fxi]{gap:8px;margin:12px 0 0;padding:0;list-style:none;display:grid}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);align-items:baseline;gap:12px;padding:10px 12px;text-decoration:none;display:flex}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);color:var(--accent-strong)}.others__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);font-size:13px;font-weight:600}.others__sub[data-astro-cid-wrrt6fxi]{color:var(--muted);font-size:12.5px}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]>span[data-astro-cid-wrrt6fxi]:last-child{margin-left:auto}.pager[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);grid-template-columns:1fr 1fr;gap:14px;margin-top:40px;padding-top:24px;display:grid}.pager__item[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:border-color .18s var(--ease), transform .18s var(--ease);gap:4px;padding:14px 16px;text-decoration:none;display:grid}.pager__item[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);transform:translateY(-2px)}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:right}.pager__dir[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:.08em;color:var(--faint);font-size:10.5px}.pager__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--ink);font-size:16px}.plan__edit[data-astro-cid-wrrt6fxi]{color:var(--faint);margin-top:26px;font-size:12.5px}.plan__edit[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted)}@media (width<=560px){.pager[data-astro-cid-wrrt6fxi]{grid-template-columns:1fr}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:left}}
+</style><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/" aria-label="PassAtlas 首页" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass 图鉴</span></span></a><nav class="nav" aria-label="主导航" data-astro-cid-fzpbxy5g><a href="/passatlas/passes/" data-astro-cid-fzpbxy5g>图鉴</a><a href="/passatlas/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/iree/" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/planning/" aria-current="page" data-astro-cid-fzpbxy5g>规划</a><a href="/passatlas/ir/" data-astro-cid-fzpbxy5g>实验室</a><a href="/passatlas/about/" data-astro-cid-fzpbxy5g>关于</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="选择语言: 中文" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>中文</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>中</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="选择语言" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/planning/arena/" hreflang="zh-CN" lang="zh-CN" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>当前语言</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/planning/arena/" hreflang="en" lang="en" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="plan" data-astro-cid-wrrt6fxi><div class="container" data-astro-cid-wrrt6fxi><nav class="crumbs" aria-label="面包屑" data-astro-cid-wrrt6fxi><a href="/passatlas/" data-astro-cid-wrrt6fxi>PassAtlas</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><a href="/passatlas/planning/" data-astro-cid-wrrt6fxi>规划</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><span aria-current="page" data-astro-cid-wrrt6fxi>Certified Arena</span></nav><header class="plan__head" data-astro-cid-wrrt6fxi><p class="eyebrow" data-astro-cid-wrrt6fxi>PLANNING · 04</p><h1 class="plan__title" data-astro-cid-wrrt6fxi>Certified Arena</h1><p class="plan__sub" data-astro-cid-wrrt6fxi>可认证的静态规划</p><p class="lead plan__summary" data-astro-cid-wrrt6fxi>放置只要求可行，认证要求可证。对齐版双顺序 first-fit 给出 P ≤ H* ≤ H 的夹逼界，H = P 时就是最优证书；Subview 不动点分析在有限 CFG 上证明「每次访问的字节都还活着、且没有别的东西写它」。这一页是本工作区的形式化说明，不是论文。</p></header><div class="prose plan__body" data-astro-cid-wrrt6fxi><h2 id="为什么需要认证">为什么需要认证</h2>
+<p>启发式放置的输出是一个「看起来能用」的 offset 表。它可能踩中三类错误：</p>
+<ul>
+<li><strong>时间冲突漏判</strong>：生命周期相交的两个 buffer 被放到同一段地址；</li>
+<li><strong>越界</strong>：最后一个 buffer 的 <code>offset + size</code> 超过 arena 容量；</li>
+<li><strong>use 落空</strong>：重写后的程序在某次访问时，那个地址已经被别的 buffer 覆盖。</li>
+</ul>
+<p>第一、二类可以在放置完后逐对检查；第三类才是真正的难点——它要求证明「对程序里每一次内存访问，被访问的 root 在那一刻仍然存活且仍被拥有」。当程序有分支、循环、Subview 与 region 时，手工论证很快失控，于是需要一个能跑在编译器里的<strong>认证内核</strong>。</p>
+<p>本页描述的形式化说明与实现是本工作区的产出：它定义了一个自动 MLIR planner 的输入输出、双顺序放置算法、正确性/终止性证明，以及一套 Subview 不动点分析，用来给重写后的程序发证书。</p>
+<h2 id="输入模型与生命周期">输入模型与生命周期</h2>
+<p>输入程序 <code>P_src</code> 已经 bufferize：单函数、单基本块、末尾 <code>return</code>，顶层操作按执行顺序编号 <code>0..T−1</code>。允许进入 arena 的只有满足这些条件的 root：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>静态 shape + identity layout，无动态分配参数</span></span>
+<span class="line"><span>alias 可追溯至 input / global / allocation root</span></span>
+<span class="line"><span>顶层操作同步执行，region 内部内存归属所在顶层操作</span></span>
+<span class="line"><span>root 不逃逸函数</span></span></code></pre>
+<p>对每个新 allocation 建唯一 root，<code>root(alias(v)) = root(v)</code>；遍历所有 op 与 region 的 memref operand 得到使用集合，于是</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>b_i = allocPosition(i)</span></span>
+<span class="line"><span>ℓ_i = max({b_i} ∪ Uses(i))          生命周期 = 闭区间 [b_i, ℓ_i]</span></span>
+<span class="line"><span>I_ij = 1  ⇔  max(b_i, b_j) ≤ min(ℓ_i, ℓ_j)</span></span></code></pre>
+<p><strong>闭区间是有意的</strong>：<code>ℓ_i = b_j</code> 仍然算冲突，因为同一个顶层 op 的旧输入与新输出会同时存活。只有严格 <code>&lt;</code> 才能复用。这和 <a href="/passatlas/planning/bench/">benchmark 脚本</a>里开区间的口径不同，两套数字不能直接对齐。</p>
+<h2 id="对齐版双顺序-first-fit">对齐版双顺序 first-fit</h2>
+<p>放置算法只有两个候选，各跑一遍取更小的 arena：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>π1 = stableSort( birth 升序,  −capacity )     时间优先</span></span>
+<span class="line"><span>π2 = stableSort( −capacity,   birth 升序 )    容量优先</span></span></code></pre>
+<p><code>Place(order)</code> 的过程是一个带对齐的 first-fit：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>placed = ∅, high = 0</span></span>
+<span class="line"><span>for i in order:</span></span>
+<span class="line"><span>    conflicts = { j ∈ placed : I_ij = 1 }，按 offset_j 升序</span></span>
+<span class="line"><span>    x = 0</span></span>
+<span class="line"><span>    for j in conflicts:</span></span>
+<span class="line"><span>        x = align(x, a_i)                   每次比较前先对齐</span></span>
+<span class="line"><span>        if x + c_i ≤ offset_j: break        找到对齐后的最小空隙</span></span>
+<span class="line"><span>        x = max(x, offset_j + c_j)</span></span>
+<span class="line"><span>    offset_i = align(x, a_i);  high = max(high, offset_i + c_i)</span></span>
+<span class="line"><span>按 max_alignment 对齐 high，得到 H</span></span></code></pre>
+<p>两个候选都终止、确定且满足约束（定理 1）。代价是 <code>O(B² log B)</code>。选中的规则是较小的 <code>H</code>，平局保留时间优先。</p>
+<p><strong>为什么两条顺序都要跑。</strong> 容量优先让大块先进、减少后面的空洞（BDS 的思路）；时间优先利用局部性，等长时天然最优。两者在不同负载上互有胜负，与其赌一个排序键，不如都算一遍——反正 <code>B</code> 通常只有几百到几千。</p>
+<h2 id="界与最优证书">界与最优证书</h2>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>P        = max_p Σ_{i: b_i ≤ p ≤ ℓ_i} c_i          活跃容量下界（密度）</span></span>
+<span class="line"><span>H*       = 同一约束问题的最优值</span></span>
+<span class="line"><span>定理 2    P ≤ H* ≤ H ≤ Σ_i align(c_i, a_max)</span></span>
+<span class="line"><span>推论 2.1  若 H = P，则 H = H*，该规划最优</span></span></code></pre>
+<p>这条夹逼界是整个设计的支点：<strong>规划器不需要知道最优值是多少，只要报出 <code>H</code> 和 <code>P</code>，读者就能判断还剩多少改进空间</strong>。<code>H = P</code> 时直接拿到最优证书；<code>H &gt; P</code> 时差距就是启发式的代价，也是性能分析的入口。</p>
+<h2 id="认证内核subview-不动点">认证内核：Subview 不动点</h2>
+<p>放置合法不代表重写后的程序语义保持。认证分两层，第一层很便宜，第二层才是核心。</p>
+<p><strong>第一层：独立区间审计。</strong> 逐偏移检查对齐与 <code>o_i + c_i ≤ H</code>；再逐对检查「时间冲突 ⇒ 空间不交」。<code>O(B²)</code>，能抓住前两类错误。</p>
+<p><strong>第二层：Subview 不动点分析。</strong> 把程序按窗口 <code>W</code>（默认 128 个顶层操作）切段，每个窗口内的状态用两个边际事实描述：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>L  MayLive(i)    窗口入口/出口时 root i 是否可能还活着</span></span>
+<span class="line"><span>Z  MayAbsent(i)  窗口入口时 root i 是否可能尚未出生</span></span></code></pre>
+<p>每个原 op 展开成两个事件节点：<code>useEvent = 2(p − q_k)</code>、<code>releaseEvent = 2(p − q_k) + 1</code>。<code>b_i &lt; q_k</code> 的 root 在窗口入口播种 live，其余播种 absent；窗口内出生的 root 发 create，最后一次使用发 drop；跨窗口的 root 在下一个窗口入口重新注入。然后在这个格上求最小不动点：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>L_out = (L_in ∧ ¬D) ∨ (Z_in ∧ C)      create 必须写成 Z_in ∧ C</span></span>
+<span class="line"><span>Z_out = Z_in ∨ C</span></span></code></pre>
+<p>不动点语义是「全模型所有可行路径上 live / absent 状态的并集」（定理 3），所以它天然是保守的过近似。收敛后在每个事件上验三条性质：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>事件分离    S_p = L_in ∨ L_out, S_pi = 1 ⇒ R_i ∧ S_p = 0</span></span>
+<span class="line"><span>使用独占    每个 useEvent 的 OUT 上 MustOwned = A ∧ ¬(L ∧ R) 成立，A = L ∧ ¬Z</span></span>
+<span class="line"><span>常驻核对    对 pinned allocation 单独核对，确认它们全程占着 H</span></span></code></pre>
+<p>三条性质对应三种失败：<strong>use 落空</strong>（访问时它已经不 live）、<strong>被覆盖</strong>（访问时它已被别人的 release 放开）、<strong>重复拥有</strong>（同一段地址被两个 root 同时认领）。实现上用增量工作队列求解（定理 6），单次分析复杂度</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>F(n, e, m) = O(n + e + m² + (n + e)·m + n·m·⌈m / w⌉)</span></span></code></pre>
+<p>其中 <code>n</code> / <code>e</code> 是窗口内 CFG 的节点数与边数，<code>m</code> 是登记的 view 数，<code>w</code> 是字宽。总成本还要加上提取 <code>O(T + U)</code>、双候选 <code>O(B² log B)</code>、审计 <code>O(B²)</code>、峰值扫描 <code>O(T + B)</code> 和窗口筛选 <code>O(K(B + U))</code>。</p>
+<p><strong>语义保持。</strong> 有了认证，定理 8 给出条件性语义保持：用地址映射 <code>φ_i(x) = base(arena) + o_i + x</code> 替换原 root 之后，每个操作执行前仍存活 root 的已初始化字节内容相同——归纳不变量。定理 9 把终止、可行、认证覆盖与语义保持合成最终正确性。</p>
+<h2 id="定理清单">定理清单</h2>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>引理 1</td>
+<td>单次 <code>Place</code> 保持可行性</td>
+</tr>
+<tr>
+<td>定理 1</td>
+<td>两个候选都终止、确定，且满足时间/空间约束</td>
+</tr>
+<tr>
+<td>定理 2</td>
+<td><code>P ≤ H* ≤ H ≤ Σ align(c_i, a_max)</code></td>
+</tr>
+<tr>
+<td>推论 2.1</td>
+<td><code>H = P ⇒ H = H*</code></td>
+</tr>
+<tr>
+<td>定理 3</td>
+<td>式 (14) 的最小不动点 = 所有路径状态的存在量化并集</td>
+</tr>
+<tr>
+<td>定理 4</td>
+<td>同步迭代至多 <code>2n</code> 轮收敛</td>
+</tr>
+<tr>
+<td>定理 5</td>
+<td>三态候选覆盖全部具体状态，<code>MustOwned</code> 等价于所有到达状态 Owned</td>
+</tr>
+<tr>
+<td>引理 2</td>
+<td>偶数事件 OUT 的活跃集恰为 <code>{ i : b_i ≤ p ≤ ℓ_i }</code></td>
+</tr>
+<tr>
+<td>定理 7</td>
+<td>窗口认证覆盖全部 use，无跨窗缺口</td>
+</tr>
+<tr>
+<td>定理 8 / 9</td>
+<td>条件性语义保持 / 组合正确性</td>
+</tr>
+</tbody>
+</table>
+<p>需要注意：这套形式化说明本身<strong>未经机器证明</strong>（没有 Coq / Lean 形式化），定理是靠纸面论证给出的；真正落地的是实现加两套独立检查。</p>
+<h2 id="实测形态">实测形态</h2>
+<p>在三个 MLIR 负载上跑完整流水线（bufferize → 规划 → 重写 → 认证），结果形状很直观。以 <code>sequential_chain</code> 为例，重写前后：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="llvm"><code><span class="line"><span style="color:#6F6759;font-style:italic">; bufferized：5 个独立分配（4 个临时 + 1 个逃逸输出）</span></span>
+<span class="line"><span style="color:#0A5F8F">%a0</span><span style="color:#2C313B"> = memref.alloc() alignment = </span><span style="color:#6330C4">64</span><span style="color:#2C313B"> : memref&lt;49152xi8&gt;</span></span>
+<span class="line"><span style="color:#0A5F8F">%a1</span><span style="color:#2C313B"> = memref.alloc() alignment = </span><span style="color:#6330C4">64</span><span style="color:#2C313B"> : memref&lt;40960xi8&gt;</span></span>
+<span class="line"><span style="color:#2C313B">...</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6F6759;font-style:italic">; arena rewrite：1 块 arena + 4 个 view + 1 次 dealloc</span></span>
+<span class="line"><span style="color:#0A5F8F">%arena</span><span style="color:#2C313B"> = memref.alloc() alignment = </span><span style="color:#6330C4">64</span><span style="color:#2C313B"> : memref&lt;98304xi8&gt;</span></span>
+<span class="line"><span style="color:#0A5F8F">%v0</span><span style="color:#2C313B"> = memref.view </span><span style="color:#0A5F8F">%arena</span><span style="color:#2C313B">[</span><span style="color:#0A5F8F">%c0</span><span style="color:#2C313B">][]      : memref&lt;98304xi8&gt; </span><span style="color:#B5450B">to</span><span style="color:#2C313B"> memref&lt;49152xi8&gt;</span></span>
+<span class="line"><span style="color:#0A5F8F">%v1</span><span style="color:#2C313B"> = memref.view </span><span style="color:#0A5F8F">%arena</span><span style="color:#2C313B">[</span><span style="color:#0A5F8F">%c57344</span><span style="color:#2C313B">][]  : memref&lt;98304xi8&gt; </span><span style="color:#B5450B">to</span><span style="color:#2C313B"> memref&lt;40960xi8&gt;</span></span>
+<span class="line"><span style="color:#2C313B">...</span></span>
+<span class="line"><span style="color:#2C313B">memref.dealloc </span><span style="color:#0A5F8F">%arena</span></span></code></pre>
+<p>计算 op 的数量一个不变（<code>linalg.matmul</code> 4、<code>linalg.generic</code> 10、<code>arith.mulf</code> 8），变的只有分配与 view。认证规模也随之可量化：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>负载              certified_uses   windows   max_window_views   processed_facts</span></span>
+<span class="line"><span>sequential_chain        18            1             4                 216</span></span>
+<span class="line"><span>parallel_fanout         41            1            12                1008</span></span>
+<span class="line"><span>mixed_pipeline          54            1            16                1760</span></span></code></pre>
+<p>三个负载两侧的 <code>H</code> 全部等于 <code>P</code>，即都拿到了最优证书；另有一个与规划器零共享代码的 spec 模拟器逐 offset 复算，结果与实现一致。</p>
+<h2 id="适用边界">适用边界</h2>
+<p>这套机制不是通用内存规划器，它明确不覆盖：</p>
+<ul>
+<li><strong>动态 shape 与动态分配参数</strong>：只支持静态 shape + identity layout；</li>
+<li><strong>逃逸 root</strong>：规划对象必须不逃逸函数；</li>
+<li><strong>异步与隐藏指针逃逸</strong>：要求使用完整可见、顶层同步执行；</li>
+<li><strong>region 内跨 op 的内存</strong>：region 的内存使用归属所在顶层操作；</li>
+<li><strong>任意 CFG 的自动规划</strong>：自动 MLIR planner 只认证直线程序，任意 CFG 走通用 Subview 内核。</li>
+</ul>
+<p>类型只支持 <code>i1/i8/i16/i32/i64</code> 与 <code>bf16/f16/f32/f64</code>（标量 <code>i1</code> 按 1 B 计），对齐必须是正的 2 的幂、缺省 64 B。最后一条口径要反复强调：<strong>静态 arena 容量不等于设备上的真实峰值</strong>，它不含后端 workspace、分配器元数据与对齐填充。</p></div><nav class="others" aria-labelledby="others-title" data-astro-cid-wrrt6fxi><h2 id="others-title" data-astro-cid-wrrt6fxi>其它 Planning 页面</h2><ul class="others__list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/overview/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Memory Planning</span><span class="others__sub" data-astro-cid-wrrt6fxi>从生命周期到地址</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/dsa/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Storage Allocation</span><span class="others__sub" data-astro-cid-wrrt6fxi>DSA 的近似比链条</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/static/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Static Planners</span><span class="others__sub" data-astro-cid-wrrt6fxi>编译期把 offset 算死</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/runtime/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Runtime Reuse</span><span class="others__sub" data-astro-cid-wrrt6fxi>队列进度就是回收时钟</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/kv-cache/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>KV Cache</span><span class="others__sub" data-astro-cid-wrrt6fxi>请求级生命周期与分页</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/systems/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Systems</span><span class="others__sub" data-astro-cid-wrrt6fxi>调度即规划、契约与切分</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/lattice/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>LATTICE</span><span class="others__sub" data-astro-cid-wrrt6fxi>规划是调度的契约</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/constants/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Constants</span><span class="others__sub" data-astro-cid-wrrt6fxi>规划管不到的 99%</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/bench/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Benchmarks</span><span class="others__sub" data-astro-cid-wrrt6fxi>装箱质量、真实负载与调度契约</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/reading-map/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Reading Map</span><span class="others__sub" data-astro-cid-wrrt6fxi>15 篇文献与四条路线</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li></ul></nav><nav class="pager" aria-label="上一篇 / 下一篇" data-astro-cid-wrrt6fxi><a class="pager__item" href="/passatlas/planning/static/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>← 上一篇</span><span class="pager__name" data-astro-cid-wrrt6fxi>Static Planners</span></a><a class="pager__item pager__item--next" href="/passatlas/planning/runtime/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>下一篇 →</span><span class="pager__name" data-astro-cid-wrrt6fxi>Runtime Reuse</span></a></nav><p class="plan__edit" data-astro-cid-wrrt6fxi><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/planning/zh/arena.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>发现错误？在 GitHub 上编辑这一页 ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="页脚导航" data-astro-cid-nns7i3if><a href="/passatlas/passes/" data-astro-cid-nns7i3if>图鉴目录</a><a href="/passatlas/ir/" data-astro-cid-nns7i3if>CFG 实验室</a><a href="/passatlas/about/" data-astro-cid-nns7i3if>关于本站</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM Pass 官方文档<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM 源码<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>目标版本</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>内容许可</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>构建</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>写给想知道「IR 为什么变了」的人。</span></div></footer></body></html>

@@ -1,0 +1,321 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>IREE Stream · Async execution and resource lifetimes · PassAtlas</title><meta name="description" content="Stream turns value-semantic tensors into resources with lifetimes, uses timepoints to express ordering, and schedules dispatches, copies, and allocations as stream.cmd.* commands."><link rel="canonical" href="https://whiteice1024.github.io/passatlas/en/iree/stream-dialect/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/iree/stream-dialect/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/iree/stream-dialect/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/iree/stream-dialect/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="en_US"><meta property="og:locale:alternate" content="zh_CN"><meta property="og:title" content="IREE Stream · Async execution and resource lifetimes · PassAtlas"><meta property="og:description" content="Stream turns value-semantic tensors into resources with lifetimes, uses timepoints to express ordering, and schedules dispatches, copies, and allocations as stream.cmd.* commands."><meta property="og:url" content="https://whiteice1024.github.io/passatlas/en/iree/stream-dialect/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="IREE Stream · Async execution and resource lifetimes · PassAtlas"><meta name="twitter:description" content="Stream turns value-semantic tensors into resources with lifetimes, uses timepoints to express ordering, and schedules dispatches, copies, and allocations as stream.cmd.* commands."><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><style>.iree[data-astro-cid-fehptgeu]{padding-top:28px}.crumbs[data-astro-cid-fehptgeu]{font-family:var(--font-mono);color:var(--faint);flex-wrap:wrap;align-items:center;gap:8px;font-size:11.5px;display:flex}.crumbs[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]{color:var(--muted);text-decoration:none}.crumbs[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]:hover{color:var(--accent-strong);text-decoration:underline}.iree__head[data-astro-cid-fehptgeu]{border-bottom:1px solid var(--line);max-width:860px;margin-top:26px;padding-bottom:clamp(24px,4vw,36px)}.iree__title[data-astro-cid-fehptgeu]{font-family:var(--font-mono);letter-spacing:-.035em;color:var(--ink);margin-top:10px;font-size:clamp(32px,5.6vw,52px);font-weight:600}.iree__sub[data-astro-cid-fehptgeu]{font-family:var(--font-display);color:var(--muted);margin-top:6px;font-size:clamp(17px,2vw,20px)}.iree__summary[data-astro-cid-fehptgeu]{max-width:740px;margin-top:16px}.iree__body[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);margin-top:clamp(34px,5vw,52px)}.iree__source[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb, var(--surface) 70%, transparent);color:var(--muted);margin-top:28px;padding:14px 16px;font-size:13px}.iree__source[data-astro-cid-fehptgeu] code[data-astro-cid-fehptgeu]{color:var(--accent-strong);word-break:break-all}.others[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);margin-top:36px;padding-top:24px}.others[data-astro-cid-fehptgeu] h2[data-astro-cid-fehptgeu]{font-size:18px}.others__list[data-astro-cid-fehptgeu]{gap:8px;margin:12px 0 0;padding:0;list-style:none;display:grid}.others__list[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);align-items:baseline;gap:12px;padding:10px 12px;text-decoration:none;display:flex}.others__list[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]:hover{border-color:var(--line-strong);color:var(--accent-strong)}.others__name[data-astro-cid-fehptgeu]{font-family:var(--font-mono);font-size:13px;font-weight:600}.others__sub[data-astro-cid-fehptgeu]{color:var(--muted);font-size:12.5px}.others__list[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]>span[data-astro-cid-fehptgeu]:last-child{margin-left:auto}.pager[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);grid-template-columns:1fr 1fr;gap:14px;margin-top:40px;padding-top:24px;display:grid}.pager__item[data-astro-cid-fehptgeu]{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:border-color .18s var(--ease), transform .18s var(--ease);gap:4px;padding:14px 16px;text-decoration:none;display:grid}.pager__item[data-astro-cid-fehptgeu]:hover{border-color:var(--line-strong);transform:translateY(-2px)}.pager__item--next[data-astro-cid-fehptgeu]{text-align:right}.pager__dir[data-astro-cid-fehptgeu]{font-family:var(--font-mono);letter-spacing:.08em;color:var(--faint);font-size:10.5px}.pager__name[data-astro-cid-fehptgeu]{font-family:var(--font-mono);color:var(--ink);font-size:16px}.iree__edit[data-astro-cid-fehptgeu]{color:var(--faint);margin-top:26px;font-size:12.5px}.iree__edit[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]{color:var(--muted)}@media (width<=560px){.pager[data-astro-cid-fehptgeu]{grid-template-columns:1fr}.pager__item--next[data-astro-cid-fehptgeu]{text-align:left}}
+</style><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">Skip to content</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/en/" aria-label="PassAtlas home" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass Atlas</span></span></a><nav class="nav" aria-label="Main navigation" data-astro-cid-fzpbxy5g><a href="/passatlas/en/passes/" data-astro-cid-fzpbxy5g>Passes</a><a href="/passatlas/en/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/en/iree/" aria-current="page" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/en/planning/" data-astro-cid-fzpbxy5g>Planning</a><a href="/passatlas/en/ir/" data-astro-cid-fzpbxy5g>Lab</a><a href="/passatlas/en/about/" data-astro-cid-fzpbxy5g>About</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="Select language: English" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>English</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>EN</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="Select language" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/iree/stream-dialect/" hreflang="zh-CN" lang="zh-CN" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/iree/stream-dialect/" hreflang="en" lang="en" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>Current language</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="iree" data-astro-cid-fehptgeu><div class="container" data-astro-cid-fehptgeu><nav class="crumbs" aria-label="Breadcrumbs" data-astro-cid-fehptgeu><a href="/passatlas/en/" data-astro-cid-fehptgeu>PassAtlas</a><span aria-hidden="true" data-astro-cid-fehptgeu>/</span><a href="/passatlas/en/iree/" data-astro-cid-fehptgeu>IREE</a><span aria-hidden="true" data-astro-cid-fehptgeu>/</span><span aria-current="page" data-astro-cid-fehptgeu>IREE Stream</span></nav><header class="iree__head" data-astro-cid-fehptgeu><p class="eyebrow" data-astro-cid-fehptgeu>IREE · 04</p><h1 class="iree__title" data-astro-cid-fehptgeu>IREE Stream</h1><p class="iree__sub" data-astro-cid-fehptgeu>Async execution and resource lifetimes</p><p class="lead iree__summary" data-astro-cid-fehptgeu>Stream turns value-semantic tensors into resources with lifetimes, uses timepoints to express ordering, and schedules dispatches, copies, and allocations as stream.cmd.* commands.</p></header><div class="prose iree__body" data-astro-cid-fehptgeu><h2 id="what-problem-does-it-solve">What problem does it solve</h2>
+<p>At the end of Flow the program is still synchronous value semantics: <code>flow.dispatch</code> takes tensors and returns tensors, but nothing says when execution completes, how long a buffer lives, or which dispatches may run concurrently.</p>
+<p>Stream answers those questions:</p>
+<ul>
+<li>Turn tensors into <strong>resources with lifetimes</strong>.</li>
+<li>Use <strong>timepoints</strong> to express “all work before this point has completed”.</li>
+<li>Schedule dispatches, copies, fills, and allocations into executable commands.</li>
+<li>Reuse memory, merge execution, and eliminate copies without changing semantics.</li>
+</ul>
+<p>In one sentence: <strong>Flow decides what to compute and how to partition it; Stream decides when it runs and how long resources live.</strong></p>
+<h2 id="three-sub-layers">Three sub-layers</h2>
+<p>Stream lowers in three stages:</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>flow.* / tensor ops</span></span>
+<span class="line"><span>        │  ConvertToStream</span></span>
+<span class="line"><span>        ▼</span></span>
+<span class="line"><span>stream.tensor.*      ← still tensor semantics, with resource shape</span></span>
+<span class="line"><span>        │  EncodeTensors / MaterializeEncodings</span></span>
+<span class="line"><span>        ▼</span></span>
+<span class="line"><span>stream.async.*       ← resources + timepoints, async execution</span></span>
+<span class="line"><span>        │  ScheduleExecution / ScheduleAllocation</span></span>
+<span class="line"><span>        ▼</span></span>
+<span class="line"><span>stream.cmd.*         ← concrete commands: dispatch / copy / fill / execute</span></span></code></pre>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Focus</th>
+<th>Typical ops</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stream.tensor.*</code></td>
+<td>Tensor semantics, encodings, constants</td>
+<td><code>stream.tensor.import</code> / <code>export</code> / <code>constant</code> / <code>dispatch</code></td>
+</tr>
+<tr>
+<td><code>stream.async.*</code></td>
+<td>Async resources, copies, concurrency</td>
+<td><code>stream.async.dispatch</code> / <code>copy</code> / <code>transfer</code> / <code>execute</code></td>
+</tr>
+<tr>
+<td><code>stream.cmd.*</code></td>
+<td>Command recording and submission</td>
+<td><code>stream.cmd.dispatch</code> / <code>copy</code> / <code>fill</code> / <code>execute</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>flow.dispatch</code> is rewritten into <code>stream.async.dispatch</code>, then into <code>stream.cmd.dispatch</code>.</p>
+<h2 id="types">Types</h2>
+<h3 id="streamresourcelifetime"><code>!stream.resource&lt;lifetime&gt;</code></h3>
+<p>The core Stream value type. The lifetime drives allocation and reuse:</p>
+<table>
+<thead>
+<tr>
+<th>Lifetime</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>*</code></td>
+<td>Not yet analysed / unknown</td>
+</tr>
+<tr>
+<td><code>external</code></td>
+<td>Externally managed, usually program arguments or results</td>
+</tr>
+<tr>
+<td><code>staging</code></td>
+<td>Staging buffer for uploads/downloads</td>
+</tr>
+<tr>
+<td><code>transient</code></td>
+<td>Short-lived value across streams; the most common case</td>
+</tr>
+<tr>
+<td><code>variable</code></td>
+<td>Long-lived value across streams</td>
+</tr>
+<tr>
+<td><code>constant</code></td>
+<td>Immutable for the duration of the program</td>
+</tr>
+</tbody>
+</table>
+<p>After entering Stream, weight constants are usually <code>!stream.resource&lt;constant&gt;</code>; intermediates are usually <code>transient</code>.</p>
+<h3 id="streamtimepoint">!stream.timepoint</h3>
+<p>A point on the execution timeline. When it resolves, all prior work (including transitive dependencies) has completed.</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>timepoint A ──► timepoint B</span></span>
+<span class="line"><span>When B completes, A must have completed too.</span></span></code></pre>
+<p>Timepoints are the basis of async scheduling: an op may take <code>await(%tp)</code> and produce a new timepoint.</p>
+<h3 id="streamchannel">!stream.channel</h3>
+<p>One participant in a collective, corresponding to <code>flow.channel</code> but at the Stream layer.</p>
+<h2 id="key-ops">Key ops</h2>
+<p><strong>Resources</strong></p>
+<table>
+<thead>
+<tr>
+<th>Op</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stream.resource.alloc</code></td>
+<td>Allocate a resource</td>
+</tr>
+<tr>
+<td><code>stream.resource.alloca</code></td>
+<td>Scoped allocation returning a resource plus a timepoint</td>
+</tr>
+<tr>
+<td><code>stream.resource.dealloca</code></td>
+<td>Release an alloca resource</td>
+</tr>
+<tr>
+<td><code>stream.resource.size</code> / <code>pack</code> / <code>constants</code> / <code>subview</code></td>
+<td>Size queries, packing, constant pools, subviews</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Async execution</strong></p>
+<table>
+<thead>
+<tr>
+<th>Op</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stream.async.dispatch</code></td>
+<td>Asynchronously call an executable, returning a resource</td>
+</tr>
+<tr>
+<td><code>stream.async.copy</code> / <code>fill</code> / <code>splat</code> / <code>clone</code> / <code>slice</code> / <code>update</code></td>
+<td>Async data operations</td>
+</tr>
+<tr>
+<td><code>stream.async.transfer</code></td>
+<td>Transfer a resource across affinities</td>
+</tr>
+<tr>
+<td><code>stream.async.execute</code></td>
+<td>Group async ops into an execution region</td>
+</tr>
+<tr>
+<td><code>stream.async.concurrent</code></td>
+<td>Express concurrent async work</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Commands</strong></p>
+<table>
+<thead>
+<tr>
+<th>Op</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stream.cmd.dispatch</code></td>
+<td>Record a dispatch</td>
+</tr>
+<tr>
+<td><code>stream.cmd.copy</code> / <code>fill</code> / <code>collective</code></td>
+<td>Record copies, fills, collectives</td>
+</tr>
+<tr>
+<td><code>stream.cmd.execute</code></td>
+<td>A command region that produces a timepoint</td>
+</tr>
+<tr>
+<td><code>stream.cmd.func</code> / <code>call</code></td>
+<td>Streamable command functions</td>
+</tr>
+</tbody>
+</table>
+<h2 id="real-ir">Real IR</h2>
+<h3 id="async-dispatch">Async dispatch</h3>
+<p>From <code>Dialect/Stream/IR/test/async_ops.mlir</code>:</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%0 = stream.async.dispatch @executable::@dispatch[%c1, %c2, %c3]</span></span>
+<span class="line"><span>    (%arg0[%c0 to %arg1 for %arg1], %c4)</span></span>
+<span class="line"><span>    : (!stream.resource&lt;*&gt;{%arg1}, index) -&gt; %arg0{%arg1}</span></span></code></pre>
+<ul>
+<li><code>[%c1, %c2, %c3]</code> is the workload.</li>
+<li><code>%arg0[%c0 to %arg1 for %arg1]</code> describes the resource subrange: offset, end, and length.</li>
+<li>The result <code>-&gt; %arg0{%arg1}</code> reuses the input buffer (tied).</li>
+<li>There is no timepoint argument yet; ordering is made explicit during scheduling.</li>
+</ul>
+<h3 id="command-dispatch">Command dispatch</h3>
+<p>After lowering to the cmd layer (<code>Dialect/Stream/IR/test/cmd_ops.mlir</code>):</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>stream.cmd.execute with(%arg4 as %arg6: !stream.resource&lt;transient&gt;{%arg1},</span></span>
+<span class="line"><span>                        %arg5 as %arg7: !stream.resource&lt;external&gt;{%arg3}) {</span></span>
+<span class="line"><span>  stream.cmd.dispatch {@executable::@dispatch0, @executable::@dispatch1}[%c1, %c2, %c3]</span></span>
+<span class="line"><span>      (%c4, %c5 : index, index) {</span></span>
+<span class="line"><span>    ro %arg6[%c0 for %c128] : !stream.resource&lt;transient&gt;{%arg1},</span></span>
+<span class="line"><span>    wo %arg7[%c0 for %c128] : !stream.resource&lt;external&gt;{%arg3}</span></span>
+<span class="line"><span>  }</span></span>
+<span class="line"><span>} =&gt; !stream.timepoint</span></span></code></pre>
+<ul>
+<li><code>stream.cmd.execute</code> wraps a group of commands and returns a timepoint.</li>
+<li><code>ro</code> / <code>wo</code> explicitly mark each resource access mode.</li>
+<li>Offsets and lengths are visible, so HAL can map them directly to buffer bindings.</li>
+</ul>
+<h3 id="resource-allocation">Resource allocation</h3>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%0 = stream.resource.alloc uninitialized : !stream.resource&lt;*&gt;{%arg0}</span></span></code></pre>
+<p><code>resource.alloc</code> returns only the resource; <code>resource.alloca</code> also returns a timepoint that expresses when it is safe to release.</p>
+<h2 id="lifetimes-and-memory-planning">Lifetimes and memory planning</h2>
+<p>Stream is where IREE does most of its memory reuse:</p>
+<ul>
+<li><code>RefineUsagePass</code> narrows unknown lifetimes into <code>external</code> / <code>staging</code> / <code>transient</code> / <code>variable</code> / <code>constant</code>.</li>
+<li><code>ScheduleAllocationPass</code> inserts concrete allocations at the cmd layer.</li>
+<li><code>ReuseAllocationsPass</code> reuses transient allocations without extending lifetimes.</li>
+<li><code>LayoutSlicesPass</code> makes subview offset/length arithmetic explicit so bindings can be merged into one allocation.</li>
+<li><code>EmplaceTransientsPass</code> / <code>PackConstantsPass</code> handle externally provided transient storage and constant packing.</li>
+</ul>
+<p>For the full compile-time address-reuse and runtime ringbuffer story, see <a href="/passatlas/en/iree/memory-planning/">Memory Planning</a>.</p>
+<h2 id="pass-pipeline">Pass pipeline</h2>
+<p><code>iree-stream-transformation-pipeline</code> runs four stages:</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Key passes</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tensor</td>
+<td><code>ConvertToStreamPass</code>, <code>VerifyLoweringToTensorsPass</code></td>
+<td>Input dialects → <code>stream.tensor.*</code></td>
+</tr>
+<tr>
+<td>Async</td>
+<td><code>SpecializeEncodingsPass</code>, <code>EncodeHostTensorsPass</code>, <code>MaterializeCopyOnWritePass</code>, <code>RefineUsagePass</code></td>
+<td>Tensors → <code>stream.async.*</code>, assign lifetimes</td>
+</tr>
+<tr>
+<td>Cmd</td>
+<td><code>ScheduleExecutionPass</code>, <code>ScheduleAllocationPass</code>, <code>AutomaticReferenceCountingPass</code></td>
+<td>Async → <code>stream.cmd.*</code>, insert allocation/release</td>
+</tr>
+<tr>
+<td>Optimization</td>
+<td><code>ReuseAllocationsPass</code>, <code>ElideTimepointsPass</code>, <code>FuseDispatchBindingsPass</code></td>
+<td>Reuse memory, remove redundant timepoints, merge bindings</td>
+</tr>
+</tbody>
+</table>
+<p>Useful sub-pipelines:</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#AD1036">iree-opt</span><span style="color:#2C313B"> --iree-stream-tensor-transformation-pipeline</span><span style="color:#2C313B"> input.mlir</span></span>
+<span class="line"><span style="color:#AD1036">iree-opt</span><span style="color:#2C313B"> --iree-stream-async-transformation-pipeline</span><span style="color:#2C313B"> input.mlir</span></span>
+<span class="line"><span style="color:#AD1036">iree-opt</span><span style="color:#2C313B"> --iree-stream-cmd-transformation-pipeline</span><span style="color:#2C313B"> input.mlir</span></span>
+<span class="line"><span style="color:#AD1036">iree-opt</span><span style="color:#2C313B"> --iree-stream-transformation-pipeline</span><span style="color:#2C313B"> input.mlir</span></span></code></pre>
+<h2 id="how-it-connects-to-flow-and-dispatch">How it connects to Flow and Dispatch</h2>
+<table>
+<thead>
+<tr>
+<th>Flow layer</th>
+<th>Stream layer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>flow.dispatch</code></td>
+<td><code>stream.async.dispatch</code> → <code>stream.cmd.dispatch</code></td>
+</tr>
+<tr>
+<td><code>flow.executable</code></td>
+<td><code>stream.executable</code>, still wrapping an executable module</td>
+</tr>
+<tr>
+<td><code>tensor</code></td>
+<td><code>!stream.resource&lt;lifetime&gt;</code></td>
+</tr>
+<tr>
+<td><code>flow.tensor.constant</code> / <code>util.global</code></td>
+<td><code>!stream.resource&lt;constant&gt;</code></td>
+</tr>
+<tr>
+<td>Affinity attributes</td>
+<td>Placement of <code>stream.async.transfer</code> / <code>stream.cmd.execute</code></td>
+</tr>
+</tbody>
+</table>
+<p>For the four Flow abstraction layers, see <a href="/passatlas/en/iree/flow-dialect/">IREE Flow Dialect</a> and <a href="/passatlas/en/iree/dispatch-mechanism/">IREE Dispatch</a>.</p>
+<h2 id="ir-reading-checklist">IR reading checklist</h2>
+<ol>
+<li><strong>Resource lifetime</strong>: still <code>*</code>, or refined to <code>transient</code> / <code>constant</code>?</li>
+<li><strong>Timepoints</strong>: which ops take <code>await</code>? Who consumes the timepoint returned by <code>cmd.execute</code>?</li>
+<li><strong>Subranges</strong>: does <code>%res[offset to end for length]</code> match the dispatch’s actual access?</li>
+<li><strong>Access modes</strong>: do <code>ro</code> / <code>wo</code> / <code>rw</code> match the kernel’s behaviour?</li>
+<li><strong>Allocation reuse</strong>: are resources with the same lifetime merged by <code>ReuseAllocationsPass</code>?</li>
+</ol>
+<h2 id="source-locations">Source locations</h2>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>compiler/src/iree/compiler/Dialect/Stream/IR/StreamDialect.td</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Stream/IR/StreamTypes.td</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Stream/IR/StreamOps.td</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Stream/Transforms/Passes.cpp</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Stream/Transforms/RefineUsage.cpp</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Stream/Transforms/ScheduleAllocation.cpp</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Stream/Transforms/ReuseAllocations.cpp</span></span></code></pre></div><p class="iree__source" data-astro-cid-fehptgeu>In the IREE source:<a href="https://github.com/iree-org/iree/blob/main/compiler/src/iree/compiler/Dialect/Stream/IR/StreamOps.td" target="_blank" rel="noopener noreferrer" data-astro-cid-fehptgeu><code data-astro-cid-fehptgeu>compiler/src/iree/compiler/Dialect/Stream/IR/StreamOps.td</code> ↗</a></p><nav class="others" aria-labelledby="others-title" data-astro-cid-fehptgeu><h2 id="others-title" data-astro-cid-fehptgeu>Other IREE pages</h2><ul class="others__list" data-astro-cid-fehptgeu><li data-astro-cid-fehptgeu><a href="/passatlas/en/iree/memory-planning/" data-astro-cid-fehptgeu><span class="others__name" data-astro-cid-fehptgeu>IREE Memory Planning</span><span class="others__sub" data-astro-cid-fehptgeu>Tensor offsets and the ringbuffer</span><span aria-hidden="true" data-astro-cid-fehptgeu>→</span></a></li><li data-astro-cid-fehptgeu><a href="/passatlas/en/iree/flow-dialect/" data-astro-cid-fehptgeu><span class="others__name" data-astro-cid-fehptgeu>IREE Flow Dialect</span><span class="others__sub" data-astro-cid-fehptgeu>Data flow, partitioning, and executables</span><span aria-hidden="true" data-astro-cid-fehptgeu>→</span></a></li><li data-astro-cid-fehptgeu><a href="/passatlas/en/iree/dispatch-mechanism/" data-astro-cid-fehptgeu><span class="others__name" data-astro-cid-fehptgeu>IREE Dispatch</span><span class="others__sub" data-astro-cid-fehptgeu>From fusion groups to kernel launches</span><span aria-hidden="true" data-astro-cid-fehptgeu>→</span></a></li></ul></nav><nav class="pager" aria-label="Previous / next page" data-astro-cid-fehptgeu><a class="pager__item" href="/passatlas/en/iree/dispatch-mechanism/" data-astro-cid-fehptgeu><span class="pager__dir" data-astro-cid-fehptgeu>← Previous</span><span class="pager__name" data-astro-cid-fehptgeu>IREE Dispatch</span></a><span data-astro-cid-fehptgeu></span></nav><p class="iree__edit" data-astro-cid-fehptgeu><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/iree/en/stream-dialect.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-fehptgeu>Found a mistake? Edit this page on GitHub ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="Footer navigation" data-astro-cid-nns7i3if><a href="/passatlas/en/passes/" data-astro-cid-nns7i3if>Pass index</a><a href="/passatlas/en/ir/" data-astro-cid-nns7i3if>CFG lab</a><a href="/passatlas/en/about/" data-astro-cid-nns7i3if>About this site</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM pass documentation<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM source<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>Target version</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>License</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>Built with</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>For everyone who wants to know why the IR changed.</span></div></footer></body></html>

@@ -1,0 +1,138 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Static Planners · 编译期把 offset 算死 · PassAtlas</title><meta name="description" content="Glow 用调度器塑造生命周期、用三策略 FFD 打包，最后把 offset 写进 RuntimeBundle；TFLite 与 ExecuTorch 在固定 arena 里做 greedy best-fit；Sekiyama 和 Levental 则先用一次 profiling 补上静态分析看不到的生命周期。它们都没有追求最优解，追求的是「运行时零分配」。"><link rel="canonical" href="https://whiteice1024.github.io/passatlas/planning/static/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/planning/static/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/planning/static/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/planning/static/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="zh_CN"><meta property="og:locale:alternate" content="en_US"><meta property="og:title" content="Static Planners · 编译期把 offset 算死 · PassAtlas"><meta property="og:description" content="Glow 用调度器塑造生命周期、用三策略 FFD 打包，最后把 offset 写进 RuntimeBundle；TFLite 与 ExecuTorch 在固定 arena 里做 greedy best-fit；Sekiyama 和 Levental 则先用一次 profiling 补上静态分析看不到的生命周期。它们都没有追求最优解，追求的是「运行时零分配」。"><meta property="og:url" content="https://whiteice1024.github.io/passatlas/planning/static/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="Static Planners · 编译期把 offset 算死 · PassAtlas"><meta name="twitter:description" content="Glow 用调度器塑造生命周期、用三策略 FFD 打包，最后把 offset 写进 RuntimeBundle；TFLite 与 ExecuTorch 在固定 arena 里做 greedy best-fit；Sekiyama 和 Levental 则先用一次 profiling 补上静态分析看不到的生命周期。它们都没有追求最优解，追求的是「运行时零分配」。"><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><style>.plan[data-astro-cid-wrrt6fxi]{padding-top:28px}.crumbs[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--faint);flex-wrap:wrap;align-items:center;gap:8px;font-size:11.5px;display:flex}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted);text-decoration:none}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{color:var(--accent-strong);text-decoration:underline}.plan__head[data-astro-cid-wrrt6fxi]{border-bottom:1px solid var(--line);max-width:860px;margin-top:26px;padding-bottom:clamp(24px,4vw,36px)}.plan__title[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:-.035em;color:var(--ink);margin-top:10px;font-size:clamp(32px,5.6vw,52px);font-weight:600}.plan__sub[data-astro-cid-wrrt6fxi]{font-family:var(--font-display);color:var(--muted);margin-top:6px;font-size:clamp(17px,2vw,20px)}.plan__summary[data-astro-cid-wrrt6fxi]{max-width:740px;margin-top:16px}.plan__body[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);margin-top:clamp(34px,5vw,52px)}.plan__sources[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb, var(--surface) 70%, transparent);margin-top:32px;padding:18px 20px}.plan__sources[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{letter-spacing:.04em;text-transform:uppercase;color:var(--faint);font-size:15px;font-family:var(--font-mono);font-weight:500}.plan__source-list[data-astro-cid-wrrt6fxi]{gap:6px;margin:12px 0 0;padding:0;font-size:13px;list-style:none;display:grid}.plan__source-list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--accent-strong);word-break:break-word}.others[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);margin-top:36px;padding-top:24px}.others[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{font-size:18px}.others__list[data-astro-cid-wrrt6fxi]{gap:8px;margin:12px 0 0;padding:0;list-style:none;display:grid}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);align-items:baseline;gap:12px;padding:10px 12px;text-decoration:none;display:flex}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);color:var(--accent-strong)}.others__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);font-size:13px;font-weight:600}.others__sub[data-astro-cid-wrrt6fxi]{color:var(--muted);font-size:12.5px}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]>span[data-astro-cid-wrrt6fxi]:last-child{margin-left:auto}.pager[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);grid-template-columns:1fr 1fr;gap:14px;margin-top:40px;padding-top:24px;display:grid}.pager__item[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:border-color .18s var(--ease), transform .18s var(--ease);gap:4px;padding:14px 16px;text-decoration:none;display:grid}.pager__item[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);transform:translateY(-2px)}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:right}.pager__dir[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:.08em;color:var(--faint);font-size:10.5px}.pager__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--ink);font-size:16px}.plan__edit[data-astro-cid-wrrt6fxi]{color:var(--faint);margin-top:26px;font-size:12.5px}.plan__edit[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted)}@media (width<=560px){.pager[data-astro-cid-wrrt6fxi]{grid-template-columns:1fr}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:left}}
+</style><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/" aria-label="PassAtlas 首页" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass 图鉴</span></span></a><nav class="nav" aria-label="主导航" data-astro-cid-fzpbxy5g><a href="/passatlas/passes/" data-astro-cid-fzpbxy5g>图鉴</a><a href="/passatlas/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/iree/" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/planning/" aria-current="page" data-astro-cid-fzpbxy5g>规划</a><a href="/passatlas/ir/" data-astro-cid-fzpbxy5g>实验室</a><a href="/passatlas/about/" data-astro-cid-fzpbxy5g>关于</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="选择语言: 中文" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>中文</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>中</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="选择语言" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/planning/static/" hreflang="zh-CN" lang="zh-CN" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>当前语言</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/planning/static/" hreflang="en" lang="en" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="plan" data-astro-cid-wrrt6fxi><div class="container" data-astro-cid-wrrt6fxi><nav class="crumbs" aria-label="面包屑" data-astro-cid-wrrt6fxi><a href="/passatlas/" data-astro-cid-wrrt6fxi>PassAtlas</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><a href="/passatlas/planning/" data-astro-cid-wrrt6fxi>规划</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><span aria-current="page" data-astro-cid-wrrt6fxi>Static Planners</span></nav><header class="plan__head" data-astro-cid-wrrt6fxi><p class="eyebrow" data-astro-cid-wrrt6fxi>PLANNING · 03</p><h1 class="plan__title" data-astro-cid-wrrt6fxi>Static Planners</h1><p class="plan__sub" data-astro-cid-wrrt6fxi>编译期把 offset 算死</p><p class="lead plan__summary" data-astro-cid-wrrt6fxi>Glow 用调度器塑造生命周期、用三策略 FFD 打包，最后把 offset 写进 RuntimeBundle；TFLite 与 ExecuTorch 在固定 arena 里做 greedy best-fit；Sekiyama 和 Levental 则先用一次 profiling 补上静态分析看不到的生命周期。它们都没有追求最优解，追求的是「运行时零分配」。</p></header><div class="prose plan__body" data-astro-cid-wrrt6fxi><h2 id="静态规划的共同前提">静态规划的共同前提</h2>
+<p>所有编译期规划器都建立在同一个假设上：<strong>完整的生命周期在编译期就能看见</strong>。满足这个假设之后，规划退化成一次性的离线放置：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>输入   每个临时 buffer 的 (size, [birth, last])</span></span>
+<span class="line"><span>输出   每个 buffer 的 offset + 一个 arena 容量 H</span></span>
+<span class="line"><span>约束   时间重叠 ⇒ 地址不重叠</span></span>
+<span class="line"><span>运行时 一次 alloc(H) + N 次地址加法，零分配、零释放</span></span></code></pre>
+<p>差别在于三件事：生命周期从哪里来（IR 分析 / 调度器 / profiling）、放置用哪种排序与拟合策略、以及放完之后有没有正确性检查。下面四个系统正好代表四种取舍。</p>
+<h2 id="glow调度器塑造生命周期">Glow：调度器塑造生命周期</h2>
+<p>Glow 是早期把静态内存规划做成完整编译流水线的框架（编译器面向 Glow 低层 IR，后端是加速器与嵌入式 CPU）。它的关键设计在论文与源码里都很清楚：</p>
+<p><strong>两阶段 IR。</strong> 高层 IR 是节点数据流图，内存是隐式的；低层 IR 是 <strong>address-only、非 SSA、单基本块</strong>，每个操作数用 <code>@in</code> / <code>@out</code> / <code>@inout</code> 标注读写方向。内存对象分三类：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>生命周期</th>
+<th>规划方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Constant</td>
+<td>全程</td>
+<td>独立常量区，编译后即可释放</td>
+</tr>
+<tr>
+<td>Placeholder</td>
+<td>跨调用</td>
+<td>按 input / inout / output 排序</td>
+</tr>
+<tr>
+<td>Activation</td>
+<td>单次推理</td>
+<td>主要优化对象，alloc / dealloc 界定</td>
+</tr>
+</tbody>
+</table>
+<p><strong>生命周期是共同产物。</strong> 默认调度器 <code>ChildMemSizeBased</code> 是 Sethi-Ullman 算法的泛化，按「子树最大内存 − 结果大小」排序子节点，先压低峰值；IRGen 再为没有 dealloc 用户的 alloc 补上 dealloc。之后 <code>IROptimizer</code> 在地址绑定前继续压缩区间：<code>DSE</code> 删无用分配、<code>HoistDealloc</code> 上提释放、<code>SinkAllocas</code> 下沉创建、<code>ShareBuffers</code> 合并读写不冲突的 buffer。</p>
+<p><code>ShareBuffers</code> 值得单独说：它按 LLVM linear-scan 的风格给 buffer 编号读写槽（<code>MAX_SLOT = 4</code>，<code>@in</code> 落在 <code>N + READ_SLOT</code>、<code>@out</code> 落在 <code>N + WRITE_SLOT</code>），读先于写处理；一次完整写会切分 live interval，而 <code>@inout</code> 与部分写不终结区间，只把 <code>sameValue_</code> 置为 false。这是 <strong>IR 语义层的复用</strong>，和后面分配器的地址层复用互不替代。</p>
+<p><strong>地址分配。</strong> <code>MemoryAllocator</code> 在编译期的虚拟地址空间里管理半开区间 <code>[begin, end)</code>，不接触真实指针；对齐固定 64 B，<code>memorySize_ == 0</code> 表示无界。单对象分配是「段间空洞 first-fit」，实现还带一个带驱逐的 <code>evictFirstFit</code>。</p>
+<p>主路径是 <code>allocateAll</code>：一次性接收全部 ALLOC / FREE，先构建 <code>BuffInfo</code> / <code>LiveInfo</code> 拿到理论下界 <code>liveSizeMax</code>，再用三种策略逐个放置并择优：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>MaxLiveSizeMaxBuffSize   找同时存活总量最大的时刻，从中选最大的缓冲</span></span>
+<span class="line"><span>                         （同大小再选存活区间最长者）</span></span>
+<span class="line"><span>MaxLiveSizeMaxBuffTime   找同时存活量最大的时刻，从中选存活区间最长者</span></span>
+<span class="line"><span>                         （同区间再选最大的缓冲）</span></span>
+<span class="line"><span>SameOrder                按请求的原始顺序放置（基线）</span></span></code></pre>
+<p>三个策略依次尝试、取高水位最小者。单个缓冲的放置是带时间过滤的 first-fit：先筛出与它存活区间重叠的已放置段，按结束地址升序尝试「放在每个冲突段之后」的第一个无冲突位置，再更新高水位与该时刻的 liveness。<strong>一旦 <code>usedSize == liveSizeMax</code> 立即早停</strong>——这就是「命中下界即最优」的工程版。质量用效率衡量：<code>η = maxLiveSize / maxUsedSize</code>，1.0 表示零碎片。若 <code>liveSizeMax</code> 本身超过可用容量，<code>allocateAll</code> 直接返回 <code>npos</code> 快速失败。</p>
+<p><strong>写回运行时。</strong> <code>RuntimeBundle</code> 按「常量 → 占位符 → 激活」三段依次分配，产出符号定义与 offset 表。激活区有一个两段式技巧：先用独立分配器算出内部最优布局，再把整块放回主分配器；运行期每个 TensorView 只拿到一个 <code>offset</code>。</p>
+<p><strong>它不证最优，但会自检。</strong> debug 构建下 <code>verifyAllocations</code> / <code>verifySegments</code> 会断言配对、对齐与越界。代价是机制边界：只支持静态 shape 与单基本块，启发式不保证全局最优，64 B 对齐本身产生碎片，而且仓库已于 2025 年归档。</p>
+<p>一个合成例子能看清放置效果（4 个 buffer，均 64 B 对齐）：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>B0  [0, 192)    活 t0–t2</span></span>
+<span class="line"><span>B1  [192, 384)  活 t1–t4</span></span>
+<span class="line"><span>B2  [0, 128)    活 t3–t6     ← 复用 B0 释放的偏移 0</span></span>
+<span class="line"><span>B3  [384, 512)  活 t5–t7</span></span>
+<span class="line"><span>高水位 = 512 B</span></span></code></pre>
+<p>报告里三组合成负载的下界都是 320 B，实际高水位分别是 320 / 384 / 448 B，对应效率 100% / 83.3% / 71.4%。</p>
+<h2 id="tflite-与-executorcharena-里的-greedy">TFLite 与 ExecuTorch：arena 里的 greedy</h2>
+<p>移动端推理框架把同一思路做成了更小的形态：<strong>一个固定大小的 arena，规划器只决定每个张量在里面的偏移</strong>。</p>
+<ul>
+<li>TFLite 的默认规划器是 greedy-by-size：按大小降序，对每个张量在生命周期冲突的已放张量之间找最小空隙；</li>
+<li>ExecuTorch 默认是 greedy best-fit，同时开放规划器接口，允许换成自定义算法；</li>
+<li>这条路线的最优性依据来自 2020 年的证明：带复用约束的最优规划本身是 NP-complete，所以工程默认启发式。</li>
+</ul>
+<p>它们的共同点是<strong>不产生 dealloc</strong>：整个执行期间 arena 一直活着，峰值由规划结果决定。</p>
+<h2 id="sekiyamaprofile-一次然后装箱">Sekiyama：profile 一次，然后装箱</h2>
+<p>Sekiyama 等人的出发点是：纯静态分析拿不到完整生命周期，那就先跑一次采样（hot propagation 假设：同一模型的不同输入走同样的分配/释放序列）。</p>
+<p><strong>采集。</strong> 用全局计数器 <code>y</code> 给每次 alloc / free 编号，得到每个张量的 <code>w_i</code>（字节数）与 <code>[y_i⁻, y_i⁺)</code>（请求/释放时刻）。采样只覆盖热段时，用 interrupt / resume 把非热段排除；请求序列超出预期就触发重新优化。</p>
+<p><strong>建模成 2D 装箱。</strong> 每个张量是平面上一个矩形：宽 = 生命周期长度，高 = 大小；目标是最小化最高矩形的 y 值。这是 DSA 的又一个等价写法（见 <a href="/passatlas/planning/dsa/">Storage Allocation</a>）。</p>
+<p><strong>best-fit 启发式，O(n²)。</strong> 规则只有三步：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>1. 在已放块上沿形成的候选 offset line 中选最低的（并列取最左）</span></span>
+<span class="line"><span>2. 在该 offset 处放一个能放下且不碰撞的块，多候选取生命周期最长者</span></span>
+<span class="line"><span>3. 若该 offset 没有块可放，把这条线上抬（lift up）与最低相邻 line 合并，回到 1</span></span></code></pre>
+<p>「最低线优先」压峰值，「最长寿命优先」先把最难安置的块安顿好、减少上抬次数。</p>
+<p><strong>结果与代价。</strong> 内存最多降低 <strong>49.5%</strong>，训练/推理最多加速 <strong>4×</strong>；分项看，Inception-ResNet 同 batch 训练 2.19×、换更大 batch 后吞吐 3.95×，推理内存 GoogLeNet −12.6%、ResNet-50 −10.0%，seq2seq 推理内存 −14.6%、延迟 −23.8%。CPLEX 的 MIP 精确解只解出两个小配置（目标值 10,169,344 / 12,202,496 字节），启发式解与它们完全一致，其余全部超时。</p>
+<p>限制也很明确：依赖 hot propagation（非热段不优化）、采样本身可能超出物理内存、只优化传播过程中会释放的临时内存（不含权重与梯度）、启发式没有最坏情况保证。</p>
+<h2 id="levental把分配器打桩">Levental：把分配器打桩</h2>
+<p>Levental 的 MemoMalloc 针对的是另一个瓶颈：<strong>多线程 CPU 推理下 malloc/free 本身</strong>。2000 线程时分配可达每秒 2000 万次，caching allocator 仍被锁竞争拖慢。</p>
+<p><strong>用 profiling 修正静态分析的盲区。</strong> 静态 IR 里 efficientnet_b4 只有 379 个中间值、约 50 MB；给分配器打桩后实际捕获到 <strong>57,238 次分配、190 MB</strong>——差了两个数量级（例如 <code>max_pool2d</code> 内部的临时分配后立刻释放，IR 上看不到）。实现上用 tagged pointer 把 free 与 malloc 配对（x86-64 只用低 48 位，借高 16 位存唯一 ID，上限 65536 个分配），再用轻量栈追踪把分配归属到算子。</p>
+<p><strong>放置用 greedy by size。</strong> 候选人（bump / MIP / Gergov / greedy-by-size / min-cost flow）里默认选 greedy by size：按大小降序，对生命周期重叠者做 best-fit。它接近 MIP 最优，而且快到<strong>每次 forward 之前都能重算</strong>——MIP 与 min-cost flow 在中间张量上万时直接超时。</p>
+<p><strong>运行时。</strong> 在 TorchScript IR 插两个原语：<code>prim::AllocateSlab</code> 一次性分配整块，<code>prim::AllocateTensor(size, offset)</code> 返回 <code>p + offset</code>。这里有个隐蔽的坑：<strong>offset 必须绑定到算子/结构位置，而不是「第 i 次分配」</strong>，否则 JIT 重排 ResBlock 的两个分支后会非法访存。</p>
+<p><strong>结果与反直觉之处。</strong> 延迟平均 −20%、最多 −40%；但峰值内存与 jemalloc 相当、平均甚至更高——因为整个 forward 期间不释放。dcgan / fcn_resnet50 / regnet_x_8gf 反而变慢，它们的分配大多小于 1 MB，本来就被 jemalloc 的线程缓存低成本服务。<strong>静态规划买的是延迟，不是峰值。</strong></p>
+<h2 id="对比">对比</h2>
+<table>
+<thead>
+<tr>
+<th>系统</th>
+<th>生命周期来源</th>
+<th>放置算法</th>
+<th>是否 profile</th>
+<th>正确性检查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Glow</td>
+<td>调度器 + IR pass 塑造、IRGen 补 dealloc</td>
+<td>三策略 FFD + first-fit，命中下界早停</td>
+<td>否</td>
+<td>debug 断言 verify*</td>
+</tr>
+<tr>
+<td>TFLite / ExecuTorch</td>
+<td>静态 liveness</td>
+<td>greedy-by-size / best-fit</td>
+<td>否</td>
+<td>arena 边界检查</td>
+</tr>
+<tr>
+<td>Sekiyama</td>
+<td>一次采样</td>
+<td>2D 装箱 best-fit，O(n²)</td>
+<td>是</td>
+<td>与 MIP 小实例对照</td>
+</tr>
+<tr>
+<td>Levental</td>
+<td>分配器打桩 + 栈追踪</td>
+<td>greedy by size，每次 forward 重算</td>
+<td>是</td>
+<td>offset 位置绑定</td>
+</tr>
+</tbody>
+</table>
+<p>四个系统没有一个去解 NP-hard 的最优问题。真正的工程分水岭是<strong>生命周期从哪来</strong>：能静态看见就用 IR，看不见就采样；采样的代价是覆盖率假设，IR 的代价是漏掉算子内部临时分配。下一步是让规划结果可认证——见 <a href="/passatlas/planning/arena/">Certified Arena</a>。</p></div><section class="plan__sources" aria-labelledby="sources-title" data-astro-cid-wrrt6fxi><h2 id="sources-title" data-astro-cid-wrrt6fxi>资料来源</h2><ul class="plan__source-list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="https://arxiv.org/abs/1805.00907" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>Glow 2018 · Compiler Design for Distributed Heterogeneous Systems (arXiv:1805.00907) ↗</a></li><li data-astro-cid-wrrt6fxi><a href="https://github.com/pytorch/executorch" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>ExecuTorch · PyTorch 端侧运行时（greedy best-fit 规划器） ↗</a></li><li data-astro-cid-wrrt6fxi><a href="https://arxiv.org/abs/1804.10001" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>Sekiyama et al. 2018 · Profile-guided memory optimization for DNNs (arXiv:1804.10001) ↗</a></li><li data-astro-cid-wrrt6fxi><a href="https://arxiv.org/abs/2203.00448" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>Levental 2022 · Memory Planning for Deep Neural Networks (arXiv:2203.00448) ↗</a></li></ul></section><nav class="others" aria-labelledby="others-title" data-astro-cid-wrrt6fxi><h2 id="others-title" data-astro-cid-wrrt6fxi>其它 Planning 页面</h2><ul class="others__list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/overview/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Memory Planning</span><span class="others__sub" data-astro-cid-wrrt6fxi>从生命周期到地址</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/dsa/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Storage Allocation</span><span class="others__sub" data-astro-cid-wrrt6fxi>DSA 的近似比链条</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/arena/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Certified Arena</span><span class="others__sub" data-astro-cid-wrrt6fxi>可认证的静态规划</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/runtime/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Runtime Reuse</span><span class="others__sub" data-astro-cid-wrrt6fxi>队列进度就是回收时钟</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/kv-cache/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>KV Cache</span><span class="others__sub" data-astro-cid-wrrt6fxi>请求级生命周期与分页</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/systems/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Systems</span><span class="others__sub" data-astro-cid-wrrt6fxi>调度即规划、契约与切分</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/lattice/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>LATTICE</span><span class="others__sub" data-astro-cid-wrrt6fxi>规划是调度的契约</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/constants/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Constants</span><span class="others__sub" data-astro-cid-wrrt6fxi>规划管不到的 99%</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/bench/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Benchmarks</span><span class="others__sub" data-astro-cid-wrrt6fxi>装箱质量、真实负载与调度契约</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/planning/reading-map/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Reading Map</span><span class="others__sub" data-astro-cid-wrrt6fxi>15 篇文献与四条路线</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li></ul></nav><nav class="pager" aria-label="上一篇 / 下一篇" data-astro-cid-wrrt6fxi><a class="pager__item" href="/passatlas/planning/dsa/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>← 上一篇</span><span class="pager__name" data-astro-cid-wrrt6fxi>Storage Allocation</span></a><a class="pager__item pager__item--next" href="/passatlas/planning/arena/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>下一篇 →</span><span class="pager__name" data-astro-cid-wrrt6fxi>Certified Arena</span></a></nav><p class="plan__edit" data-astro-cid-wrrt6fxi><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/planning/zh/static.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>发现错误？在 GitHub 上编辑这一页 ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="页脚导航" data-astro-cid-nns7i3if><a href="/passatlas/passes/" data-astro-cid-nns7i3if>图鉴目录</a><a href="/passatlas/ir/" data-astro-cid-nns7i3if>CFG 实验室</a><a href="/passatlas/about/" data-astro-cid-nns7i3if>关于本站</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM Pass 官方文档<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM 源码<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>目标版本</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>内容许可</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>构建</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>写给想知道「IR 为什么变了」的人。</span></div></footer></body></html>

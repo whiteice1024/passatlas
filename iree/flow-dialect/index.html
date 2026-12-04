@@ -1,0 +1,231 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>IREE Flow Dialect · 数据流、分区与 executable 抽象 · PassAtlas</title><meta name="description" content="Flow 把 tensor 程序拆成宿主数据流与设备计算：先圈出可融合的 dispatch region，再 outline 成 executable，宿主只留下 flow.dispatch 调用。"><link rel="canonical" href="https://whiteice1024.github.io/passatlas/iree/flow-dialect/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/iree/flow-dialect/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/iree/flow-dialect/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/iree/flow-dialect/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="zh_CN"><meta property="og:locale:alternate" content="en_US"><meta property="og:title" content="IREE Flow Dialect · 数据流、分区与 executable 抽象 · PassAtlas"><meta property="og:description" content="Flow 把 tensor 程序拆成宿主数据流与设备计算：先圈出可融合的 dispatch region，再 outline 成 executable，宿主只留下 flow.dispatch 调用。"><meta property="og:url" content="https://whiteice1024.github.io/passatlas/iree/flow-dialect/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="IREE Flow Dialect · 数据流、分区与 executable 抽象 · PassAtlas"><meta name="twitter:description" content="Flow 把 tensor 程序拆成宿主数据流与设备计算：先圈出可融合的 dispatch region，再 outline 成 executable，宿主只留下 flow.dispatch 调用。"><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><style>.iree[data-astro-cid-fehptgeu]{padding-top:28px}.crumbs[data-astro-cid-fehptgeu]{font-family:var(--font-mono);color:var(--faint);flex-wrap:wrap;align-items:center;gap:8px;font-size:11.5px;display:flex}.crumbs[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]{color:var(--muted);text-decoration:none}.crumbs[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]:hover{color:var(--accent-strong);text-decoration:underline}.iree__head[data-astro-cid-fehptgeu]{border-bottom:1px solid var(--line);max-width:860px;margin-top:26px;padding-bottom:clamp(24px,4vw,36px)}.iree__title[data-astro-cid-fehptgeu]{font-family:var(--font-mono);letter-spacing:-.035em;color:var(--ink);margin-top:10px;font-size:clamp(32px,5.6vw,52px);font-weight:600}.iree__sub[data-astro-cid-fehptgeu]{font-family:var(--font-display);color:var(--muted);margin-top:6px;font-size:clamp(17px,2vw,20px)}.iree__summary[data-astro-cid-fehptgeu]{max-width:740px;margin-top:16px}.iree__body[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);margin-top:clamp(34px,5vw,52px)}.iree__source[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb, var(--surface) 70%, transparent);color:var(--muted);margin-top:28px;padding:14px 16px;font-size:13px}.iree__source[data-astro-cid-fehptgeu] code[data-astro-cid-fehptgeu]{color:var(--accent-strong);word-break:break-all}.others[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);margin-top:36px;padding-top:24px}.others[data-astro-cid-fehptgeu] h2[data-astro-cid-fehptgeu]{font-size:18px}.others__list[data-astro-cid-fehptgeu]{gap:8px;margin:12px 0 0;padding:0;list-style:none;display:grid}.others__list[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);align-items:baseline;gap:12px;padding:10px 12px;text-decoration:none;display:flex}.others__list[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]:hover{border-color:var(--line-strong);color:var(--accent-strong)}.others__name[data-astro-cid-fehptgeu]{font-family:var(--font-mono);font-size:13px;font-weight:600}.others__sub[data-astro-cid-fehptgeu]{color:var(--muted);font-size:12.5px}.others__list[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]>span[data-astro-cid-fehptgeu]:last-child{margin-left:auto}.pager[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);grid-template-columns:1fr 1fr;gap:14px;margin-top:40px;padding-top:24px;display:grid}.pager__item[data-astro-cid-fehptgeu]{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:border-color .18s var(--ease), transform .18s var(--ease);gap:4px;padding:14px 16px;text-decoration:none;display:grid}.pager__item[data-astro-cid-fehptgeu]:hover{border-color:var(--line-strong);transform:translateY(-2px)}.pager__item--next[data-astro-cid-fehptgeu]{text-align:right}.pager__dir[data-astro-cid-fehptgeu]{font-family:var(--font-mono);letter-spacing:.08em;color:var(--faint);font-size:10.5px}.pager__name[data-astro-cid-fehptgeu]{font-family:var(--font-mono);color:var(--ink);font-size:16px}.iree__edit[data-astro-cid-fehptgeu]{color:var(--faint);margin-top:26px;font-size:12.5px}.iree__edit[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]{color:var(--muted)}@media (width<=560px){.pager[data-astro-cid-fehptgeu]{grid-template-columns:1fr}.pager__item--next[data-astro-cid-fehptgeu]{text-align:left}}
+</style><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/" aria-label="PassAtlas 首页" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass 图鉴</span></span></a><nav class="nav" aria-label="主导航" data-astro-cid-fzpbxy5g><a href="/passatlas/passes/" data-astro-cid-fzpbxy5g>图鉴</a><a href="/passatlas/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/iree/" aria-current="page" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/planning/" data-astro-cid-fzpbxy5g>规划</a><a href="/passatlas/ir/" data-astro-cid-fzpbxy5g>实验室</a><a href="/passatlas/about/" data-astro-cid-fzpbxy5g>关于</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="选择语言: 中文" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>中文</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>中</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="选择语言" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/iree/flow-dialect/" hreflang="zh-CN" lang="zh-CN" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>当前语言</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/iree/flow-dialect/" hreflang="en" lang="en" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="iree" data-astro-cid-fehptgeu><div class="container" data-astro-cid-fehptgeu><nav class="crumbs" aria-label="面包屑" data-astro-cid-fehptgeu><a href="/passatlas/" data-astro-cid-fehptgeu>PassAtlas</a><span aria-hidden="true" data-astro-cid-fehptgeu>/</span><a href="/passatlas/iree/" data-astro-cid-fehptgeu>IREE</a><span aria-hidden="true" data-astro-cid-fehptgeu>/</span><span aria-current="page" data-astro-cid-fehptgeu>IREE Flow Dialect</span></nav><header class="iree__head" data-astro-cid-fehptgeu><p class="eyebrow" data-astro-cid-fehptgeu>IREE · 02</p><h1 class="iree__title" data-astro-cid-fehptgeu>IREE Flow Dialect</h1><p class="iree__sub" data-astro-cid-fehptgeu>数据流、分区与 executable 抽象</p><p class="lead iree__summary" data-astro-cid-fehptgeu>Flow 把 tensor 程序拆成宿主数据流与设备计算：先圈出可融合的 dispatch region，再 outline 成 executable，宿主只留下 flow.dispatch 调用。</p></header><div class="prose iree__body" data-astro-cid-fehptgeu><h2 id="它解决什么问题">它解决什么问题</h2>
+<p>一个 tensor 程序进入 IREE 后，最终要拆成两半：宿主侧的数据流与控制流，以及可以独立编译、下发到设备的 dense compute。Flow dialect 就是这两半之间的边界层。</p>
+<p>它以 value-semantic tensor 和 SSA use-def 为中心，先把「兼容」的 op 圈成一个 <strong>dispatch region</strong>，再把 region outline 成 <strong>executable</strong>，宿主侧只保留对 executable 的调用。所谓兼容，指的是 workload 形状相近、可以按同一种 SPMD 模型并行调度。</p>
+<p>先澄清一个常见误解：<strong>IREE 没有独立的 <code>dispatch</code> dialect</strong>。所有 dispatch 相关 op 都在 <code>flow</code> 命名空间里（<code>flow.dispatch.*</code>）；dispatch I/O 占位类型在 <code>iree_tensor_ext</code>；codegen 配置属性在 <code>iree_codegen</code>。<code>DispatchCreation</code> 是流水线阶段和源码目录，不是 dialect。2019、2020、2021、2026 四个时间点的 <code>Dialect/</code> 目录里都没有 <code>Dispatch</code>。</p>
+<h2 id="在流水线里的位置">在流水线里的位置</h2>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>Input → ABI → Preprocessing → GlobalOptimization</span></span>
+<span class="line"><span>      → DispatchCreation → Flow → Stream → HAL → VM</span></span></code></pre>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>主要工作</th>
+<th>产物</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DispatchCreation</td>
+<td>融合、形成 dispatch region</td>
+<td><code>flow.dispatch.region</code> → <code>flow.dispatch.workgroups</code></td>
+</tr>
+<tr>
+<td>Flow</td>
+<td>outline、IPO、常量外提、去重</td>
+<td><code>flow.executable</code> + <code>flow.executable.export</code> + 宿主侧 <code>flow.dispatch</code></td>
+</tr>
+<tr>
+<td>Stream</td>
+<td>异步调度、生命周期、资源化</td>
+<td><code>!stream.resource&lt;lifetime&gt;</code> + <code>!stream.timepoint</code></td>
+</tr>
+<tr>
+<td>HAL</td>
+<td>设备、缓冲区、命令缓冲</td>
+<td><code>hal.*</code></td>
+</tr>
+</tbody>
+</table>
+<p>注意：<strong>Flow 阶段本身不做 fusion</strong>。融合和 region 形成已经移到 DispatchCreation；Flow 从 outline 开始。</p>
+<h2 id="类型与属性">类型与属性</h2>
+<table>
+<thead>
+<tr>
+<th>名称</th>
+<th>归属</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tensor</code> / <code>index</code></td>
+<td>builtin</td>
+<td>宿主侧数据与动态维度</td>
+</tr>
+<tr>
+<td><code>!flow.channel</code></td>
+<td>Flow</td>
+<td>collective 通信中的一个参与者</td>
+</tr>
+<tr>
+<td><code>#flow.parameter.named&lt;...&gt;</code></td>
+<td>Flow</td>
+<td>引用外部 parameter archive 中的命名参数</td>
+</tr>
+<tr>
+<td><code>!iree_tensor_ext.dispatch.tensor&lt;...&gt;</code></td>
+<td>TensorExt</td>
+<td>dispatch body 内的 I/O 占位符</td>
+</tr>
+<tr>
+<td><code>#iree_codegen.translation_info&lt;...&gt;</code></td>
+<td>IREECodegen</td>
+<td>驱动 dispatch entry point 的 lowering</td>
+</tr>
+<tr>
+<td><code>#iree_codegen.lowering_config&lt;...&gt;</code></td>
+<td>IREECodegen</td>
+<td>驱动 dispatch region 内单个 op 的 tiling</td>
+</tr>
+</tbody>
+</table>
+<p>Flow 自己不再定义 dispatch tensor 类型：<code>FlowTypes.cpp</code> 里 <code>addTypes&lt;DispatchTensorType&gt;()</code> 已经被注释掉，旧类型迁到了 TensorExt。</p>
+<h2 id="op-家族">Op 家族</h2>
+<p>当前 <code>FlowOps.td</code> 定义了 41 个 op，可以按职责分成五组。</p>
+<p><strong>分区与 dispatch</strong></p>
+<table>
+<thead>
+<tr>
+<th>Op</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>flow.dispatch.region</code></td>
+<td>轻量融合组，隐式捕获，后续转成 workgroups</td>
+</tr>
+<tr>
+<td><code>flow.dispatch.workgroups</code></td>
+<td>3D grid 的 device dispatch，带 body 与 count region</td>
+</tr>
+<tr>
+<td><code>flow.dispatch.workgroup.id</code> / <code>count</code> / <code>size</code></td>
+<td>查询当前 workgroup 的下标、总数、大小</td>
+</tr>
+<tr>
+<td><code>flow.dispatch.tie_shape</code></td>
+<td>把运行时动态维度绑到 dispatch I/O 参数</td>
+</tr>
+<tr>
+<td><code>flow.return</code></td>
+<td>从 <code>dispatch.region</code> 返回结果</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Executable 与宿主调用</strong></p>
+<table>
+<thead>
+<tr>
+<th>Op</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>flow.executable</code></td>
+<td>符号表 + 内嵌 <code>builtin.module</code>，装载 kernel 代码</td>
+</tr>
+<tr>
+<td><code>flow.executable.export</code></td>
+<td>对外入口，可带 workgroup count region</td>
+</tr>
+<tr>
+<td><code>flow.dispatch</code></td>
+<td>outline 之后宿主侧的调用点</td>
+</tr>
+<tr>
+<td><code>flow.func</code> / <code>flow.call</code></td>
+<td>streamable 外部宿主函数声明/调用</td>
+</tr>
+</tbody>
+</table>
+<p><strong>宿主侧 tensor 操作</strong></p>
+<p><code>flow.tensor.constant</code>、<code>dynamic_constant</code>、<code>tie_shape</code>、<code>reshape</code>、<code>bitcast</code>、<code>load</code> / <code>store</code>（单元素）、<code>alloca</code>、<code>empty</code>、<code>splat</code>、<code>clone</code>、<code>encode</code>、<code>barrier</code>、<code>transfer</code>、<code>slice</code>、<code>update</code>、<code>trace</code>。</p>
+<p><strong>参数与集合通信</strong></p>
+<p><code>flow.parameter.load</code> / <code>write</code>；<code>flow.channel.default</code> / <code>split</code> / <code>rank</code> / <code>count</code>；<code>flow.collective.all_gather</code> / <code>all_reduce</code> / <code>all_to_all</code> / <code>reduce_scatter</code> / <code>send_recv</code>。</p>
+<h2 id="四个核心-op">四个核心 op</h2>
+<h3 id="flowdispatchregion">flow.dispatch.region</h3>
+<p>融合组的容器。body 可以隐式捕获外层值，甚至可以有 CFG；第二个 region 是 <code>workgroup_count</code>，输入 workload，输出 XYZ 三个 count。</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%c1 = arith.constant 1 : index</span></span>
+<span class="line"><span>%0 = flow.dispatch.region[%arg0, %arg1] -&gt; (tensor&lt;?x?xf32&gt;{%arg0, %arg1}) {</span></span>
+<span class="line"><span>  %1 = tensor.empty(%arg0, %arg1) : tensor&lt;?x?xf32&gt;</span></span>
+<span class="line"><span>  flow.return %1 : tensor&lt;?x?xf32&gt;</span></span>
+<span class="line"><span>} count(%arg2 : index, %arg3 : index) -&gt; (index, index, index) {</span></span>
+<span class="line"><span>  flow.return %arg2, %arg3, %c1 : index, index, index</span></span>
+<span class="line"><span>}</span></span></code></pre>
+<h3 id="flowdispatchworkgroups">flow.dispatch.workgroups</h3>
+<p>设备侧的 grid dispatch。<code>[...]</code> 是 workload，<code>(...)</code> 是宿主侧参数，类型签名描述对外 value semantics，body 参数则是 <code>!iree_tensor_ext.dispatch.tensor</code> 占位符。</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%0 = flow.dispatch.workgroups[%x, %y](%arg0)</span></span>
+<span class="line"><span>    : (tensor&lt;8x4xf32&gt;) -&gt; tensor&lt;4x8xf32&gt; = (</span></span>
+<span class="line"><span>      %arg: !iree_tensor_ext.dispatch.tensor&lt;readonly:tensor&lt;8x4xf32&gt;&gt;,</span></span>
+<span class="line"><span>      %ret: !iree_tensor_ext.dispatch.tensor&lt;writeonly:tensor&lt;4x8xf32&gt;&gt;</span></span>
+<span class="line"><span>    ) {</span></span>
+<span class="line"><span>  %v = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]</span></span>
+<span class="line"><span>      : !iree_tensor_ext.dispatch.tensor&lt;readonly:tensor&lt;8x4xf32&gt;&gt; -&gt; tensor&lt;8x4xf32&gt;</span></span>
+<span class="line"><span>  iree_tensor_ext.dispatch.tensor.store %v, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]</span></span>
+<span class="line"><span>      : tensor&lt;4x8xf32&gt; -&gt; !iree_tensor_ext.dispatch.tensor&lt;writeonly:tensor&lt;4x8xf32&gt;&gt;</span></span>
+<span class="line"><span>  flow.return</span></span>
+<span class="line"><span>}</span></span></code></pre>
+<h3 id="flowexecutable-与-flowexecutableexport">flow.executable 与 flow.executable.export</h3>
+<p>outline 之后，kernel 代码被搬进 executable 的 inner module；export 是对外别名，负责把 workload 映射成 workgroup count。</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>flow.executable @ex0 {</span></span>
+<span class="line"><span>  flow.executable.export @dispatch_fn</span></span>
+<span class="line"><span>  builtin.module {</span></span>
+<span class="line"><span>    util.func public @dispatch_fn(%cst : index, %arg0 : tensor&lt;4xf32&gt;) -&gt; tensor&lt;4xf32&gt; {</span></span>
+<span class="line"><span>      util.return %arg0 : tensor&lt;4xf32&gt;</span></span>
+<span class="line"><span>    }</span></span>
+<span class="line"><span>  }</span></span>
+<span class="line"><span>}</span></span></code></pre>
+<h3 id="flowdispatch">flow.dispatch</h3>
+<p>宿主侧调用点。它只描述「调用哪个 export、传什么 workload 和参数」，不再包含 body。</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%0 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0)</span></span>
+<span class="line"><span>    : (index, tensor&lt;4xf32&gt;) -&gt; tensor&lt;4xf32&gt;</span></span></code></pre>
+<p>带 tied result 时，类型签名里直接写参数的 SSA 值：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%0, %1 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0, %arg1)</span></span>
+<span class="line"><span>    : (index, tensor&lt;4xf32&gt;, tensor&lt;8xf32&gt;) -&gt; (%arg0, %arg1)</span></span></code></pre>
+<p>四个 op 的逐层拆解和真实 IR 走查，见 <a href="/passatlas/iree/dispatch-mechanism/">IREE Dispatch</a>。</p>
+<h2 id="abi-规则">ABI 规则</h2>
+<ol>
+<li><strong>body 参数个数</strong> = arguments + 未 tied 的 results。</li>
+<li><strong>tied result</strong> 复用对应 argument 的 block arg，不再新增；语义是原地复用 buffer。</li>
+<li><strong>动态维度</strong>通过 <code>argument_dims</code> / <code>result_dims</code> 显式传递，IR 里写成 <code>tensor&lt;?x?xf32&gt;{%d0, %d1}</code>。</li>
+<li><strong>workload</strong> 当前默认取所有 <code>index</code> 类型 operand；它只用于计算 count，不是 body 的数据参数。</li>
+<li><strong>workgroup id/count/size 必须符号化</strong>，不能写死；同一 dispatch 可能为多个 target 特化。</li>
+<li><strong>workgroups 是 <code>IsolatedFromAbove</code></strong>，不能像 <code>dispatch.region</code> 那样隐式捕获外层值。</li>
+</ol>
+<h2 id="与权重常量分离的接口">与权重常量分离的接口</h2>
+<p>如果关心编译期权重常量分离，Flow 有两个直接相关点：</p>
+<ul>
+<li><code>OutlineConstantsPass</code> 在 Flow 的 fixed-point IPO 里运行，把 <code>flow.tensor.constant</code> 外提为 module 级 <code>util.global</code>。这是「IR 常量 → 全局资源」的转换点，也是挂接 module splitting / 外部常量文件导出的自然层次。</li>
+<li><code>flow.parameter.load</code> / <code>write</code> 提供 parameter archive 的读写路径，可以作为权重外置的另一条通道。</li>
+</ul>
+<p>进入 Stream 后，常量会变成 <code>!stream.resource&lt;constant&gt;</code>，真正的分配与绑定留给 HAL；异步执行与生命周期细节见 <a href="/passatlas/iree/stream-dialect/">IREE Stream</a>。</p>
+<h2 id="自己跑一遍">自己跑一遍</h2>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#6F6759;font-style:italic"># 只跑到 dispatch 形成</span></span>
+<span class="line"><span style="color:#AD1036">iree-compile</span><span style="color:#2C313B"> --compile-to=dispatch-creation</span><span style="color:#2C313B"> model.mlir</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6F6759;font-style:italic"># 只跑到 Flow outline</span></span>
+<span class="line"><span style="color:#AD1036">iree-compile</span><span style="color:#2C313B"> --compile-to=flow</span><span style="color:#2C313B"> model.mlir</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6F6759;font-style:italic"># 单独跑 Flow 的 transformation pipeline</span></span>
+<span class="line"><span style="color:#AD1036">iree-opt</span><span style="color:#2C313B"> --iree-flow-transformation-pipeline</span><span style="color:#2C313B"> input.mlir</span></span></code></pre>
+<p>源码入口：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Flow/Transforms/Passes.cpp</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Flow/Transforms/OutlineDispatchRegions.cpp</span></span></code></pre></div><p class="iree__source" data-astro-cid-fehptgeu>相关源码：<a href="https://github.com/iree-org/iree/blob/main/compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td" target="_blank" rel="noopener noreferrer" data-astro-cid-fehptgeu><code data-astro-cid-fehptgeu>compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td</code> ↗</a></p><nav class="others" aria-labelledby="others-title" data-astro-cid-fehptgeu><h2 id="others-title" data-astro-cid-fehptgeu>其它 IREE 页面</h2><ul class="others__list" data-astro-cid-fehptgeu><li data-astro-cid-fehptgeu><a href="/passatlas/iree/memory-planning/" data-astro-cid-fehptgeu><span class="others__name" data-astro-cid-fehptgeu>IREE Memory Planning</span><span class="others__sub" data-astro-cid-fehptgeu>张量 offset 与 ringbuffer</span><span aria-hidden="true" data-astro-cid-fehptgeu>→</span></a></li><li data-astro-cid-fehptgeu><a href="/passatlas/iree/dispatch-mechanism/" data-astro-cid-fehptgeu><span class="others__name" data-astro-cid-fehptgeu>IREE Dispatch</span><span class="others__sub" data-astro-cid-fehptgeu>从融合组到 kernel launch</span><span aria-hidden="true" data-astro-cid-fehptgeu>→</span></a></li><li data-astro-cid-fehptgeu><a href="/passatlas/iree/stream-dialect/" data-astro-cid-fehptgeu><span class="others__name" data-astro-cid-fehptgeu>IREE Stream</span><span class="others__sub" data-astro-cid-fehptgeu>异步执行与资源生命周期</span><span aria-hidden="true" data-astro-cid-fehptgeu>→</span></a></li></ul></nav><nav class="pager" aria-label="上一篇 / 下一篇" data-astro-cid-fehptgeu><a class="pager__item" href="/passatlas/iree/memory-planning/" data-astro-cid-fehptgeu><span class="pager__dir" data-astro-cid-fehptgeu>← 上一篇</span><span class="pager__name" data-astro-cid-fehptgeu>IREE Memory Planning</span></a><a class="pager__item pager__item--next" href="/passatlas/iree/dispatch-mechanism/" data-astro-cid-fehptgeu><span class="pager__dir" data-astro-cid-fehptgeu>下一篇 →</span><span class="pager__name" data-astro-cid-fehptgeu>IREE Dispatch</span></a></nav><p class="iree__edit" data-astro-cid-fehptgeu><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/iree/zh/flow-dialect.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-fehptgeu>发现错误？在 GitHub 上编辑这一页 ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="页脚导航" data-astro-cid-nns7i3if><a href="/passatlas/passes/" data-astro-cid-nns7i3if>图鉴目录</a><a href="/passatlas/ir/" data-astro-cid-nns7i3if>CFG 实验室</a><a href="/passatlas/about/" data-astro-cid-nns7i3if>关于本站</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM Pass 官方文档<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM 源码<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>目标版本</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>内容许可</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>构建</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>写给想知道「IR 为什么变了」的人。</span></div></footer></body></html>

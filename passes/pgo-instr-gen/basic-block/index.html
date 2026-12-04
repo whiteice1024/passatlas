@@ -1,0 +1,199 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>basic-block · 基本块与边计数 · PassAtlas</title><meta name="description" content="MST 只给部分 CFG 边插计数器，第二次编译再把它们解成每个块、每条边的计数，写成 branch_weights。之后所有问「这个块热不热」的 pass 都从这里出发。"><link rel="canonical" href="https://whiteice1024.github.io/passatlas/passes/pgo-instr-gen/basic-block/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/passes/pgo-instr-gen/basic-block/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/passes/pgo-instr-gen/basic-block/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/passes/pgo-instr-gen/basic-block/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="zh_CN"><meta property="og:locale:alternate" content="en_US"><meta property="og:title" content="basic-block · 基本块与边计数 · PassAtlas"><meta property="og:description" content="MST 只给部分 CFG 边插计数器，第二次编译再把它们解成每个块、每条边的计数，写成 branch_weights。之后所有问「这个块热不热」的 pass 都从这里出发。"><meta property="og:url" content="https://whiteice1024.github.io/passatlas/passes/pgo-instr-gen/basic-block/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="basic-block · 基本块与边计数 · PassAtlas"><meta name="twitter:description" content="MST 只给部分 CFG 边插计数器，第二次编译再把它们解成每个块、每条边的计数，写成 branch_weights。之后所有问「这个块热不热」的 pass 都从这里出发。"><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><link rel="stylesheet" href="/passatlas/_astro/_..7gsTVZWi.css"><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/" aria-label="PassAtlas 首页" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass 图鉴</span></span></a><nav class="nav" aria-label="主导航" data-astro-cid-fzpbxy5g><a href="/passatlas/passes/" aria-current="page" data-astro-cid-fzpbxy5g>图鉴</a><a href="/passatlas/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/iree/" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/planning/" data-astro-cid-fzpbxy5g>规划</a><a href="/passatlas/ir/" data-astro-cid-fzpbxy5g>实验室</a><a href="/passatlas/about/" data-astro-cid-fzpbxy5g>关于</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="选择语言: 中文" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>中文</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>中</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="选择语言" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/passes/pgo-instr-gen/basic-block/" hreflang="zh-CN" lang="zh-CN" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>当前语言</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/passes/pgo-instr-gen/basic-block/" hreflang="en" lang="en" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="pgo" data-astro-cid-gjgqh7qc><div class="container" data-astro-cid-gjgqh7qc><nav class="crumbs" aria-label="面包屑" data-astro-cid-gjgqh7qc><a href="/passatlas/" data-astro-cid-gjgqh7qc>PassAtlas</a><span aria-hidden="true" data-astro-cid-gjgqh7qc>/</span><a href="/passatlas/passes/" data-astro-cid-gjgqh7qc>图鉴</a><span aria-hidden="true" data-astro-cid-gjgqh7qc>/</span><a href="/passatlas/passes/pgo-instr-gen/" data-astro-cid-gjgqh7qc>pgo-instr-gen</a><span aria-hidden="true" data-astro-cid-gjgqh7qc>/</span><span aria-current="page" data-astro-cid-gjgqh7qc>basic-block</span></nav><header class="pgo__head" data-astro-cid-gjgqh7qc><p class="pgo__parent" data-astro-cid-gjgqh7qc><a href="/passatlas/passes/pgo-instr-gen/" data-astro-cid-gjgqh7qc>← pgo-instr-gen：IR PGO 插桩</a></p><p class="eyebrow" data-astro-cid-gjgqh7qc>IR PGO · 采样点 02</p><h1 class="pgo__title" data-astro-cid-gjgqh7qc>basic-block</h1><p class="pgo__sub" data-astro-cid-gjgqh7qc>基本块与边计数</p><p class="lead pgo__summary" data-astro-cid-gjgqh7qc>MST 只给部分 CFG 边插计数器，第二次编译再把它们解成每个块、每条边的计数，写成 branch_weights。之后所有问「这个块热不热」的 pass 都从这里出发。</p><div class="pgo__meta" data-astro-cid-gjgqh7qc><span class="chip" data-astro-cid-gjgqh7qc>计数器</span><span class="chip" data-astro-cid-gjgqh7qc><code data-astro-cid-gjgqh7qc>llvm.instrprof.increment</code></span><span class="chip" data-astro-cid-gjgqh7qc><code data-astro-cid-gjgqh7qc>branch_weights</code></span></div></header><section class="glance" aria-labelledby="glance-title" data-astro-cid-gjgqh7qc><h2 id="glance-title" class="glance__title" data-astro-cid-gjgqh7qc>一眼看</h2><dl class="glance__grid" data-astro-cid-gjgqh7qc><div data-astro-cid-gjgqh7qc><dt data-astro-cid-gjgqh7qc>采样</dt><dd data-astro-cid-gjgqh7qc>MST 选出的 CFG 边，以及每个 select 条件为真的次数；不是每个基本块都插计数器。</dd></div><div data-astro-cid-gjgqh7qc><dt data-astro-cid-gjgqh7qc>写成</dt><dd data-astro-cid-gjgqh7qc>分支、switch、select 与 call 上的 !prof !{!&quot;branch_weights&quot;, ...}。</dd></div><div data-astro-cid-gjgqh7qc><dt data-astro-cid-gjgqh7qc>喂给</dt><dd data-astro-cid-gjgqh7qc>BranchProbabilityInfo / BlockFrequencyInfo：内联、循环优化、块布局。</dd></div></dl></section><div class="pgo__body prose" data-astro-cid-gjgqh7qc><h2 id="它采样什么">它采样什么</h2>
+<p>基本块计数器采样的不是「每个块」，而是<strong>一组能解出全部块计数的边</strong>。<code>PGOInstrumentationGen</code> 在 CFG 上求最大权生成树：树上的边不插桩，树外的边插；对每条树外边，计数器放在源块（单后继）、目标块（非 critical edge）或新拆出的块（critical edge）里。这样计数器数量接近最少，同时让运行期只碰较少执行的边。</p>
+<p>入口块也是这套方程的一部分，所以 <a href="/passatlas/passes/pgo-instr-gen/function-entry/">function-entry</a> 和本页共用同一批计数。除此之外，每个 <code>select</code> 还有一个 <code>increment.step</code> 计数器，按条件真假累加 0/1；假分支的计数由所在块的计数减出来，索引排在块计数器之后。</p>
+<p>第二次编译时，<code>PGOInstrumentationUse</code> 做三件事：</p>
+<ol>
+<li>用流量守恒把每个块、每条边的计数解出来（<code>populateCounters</code>）；</li>
+<li>给每个函数写 <code>function_entry_count</code>；</li>
+<li>给分支、<code>switch</code>、<code>select</code> 和带条件权重的 <code>call</code> 写 <code>branch_weights</code>。</li>
+</ol>
+<h2 id="ir-里的样子">IR 里的样子</h2>
+<p>一个菱形，先看没有 profile 的样子：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="llvm"><code><span class="line"><span style="color:#B5450B">define</span><span style="color:#0D6E66"> i32</span><span style="color:#AD1036"> @classify</span><span style="color:#2C313B">(</span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">) {</span></span>
+<span class="line"><span style="color:#AD1036">entry:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %c</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">icmp</span><span style="color:#B5450B"> sgt</span><span style="color:#0D6E66"> i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">, </span><span style="color:#6330C4">0</span></span>
+<span class="line"><span style="color:#B5450B">  br</span><span style="color:#0D6E66"> i1</span><span style="color:#0A5F8F"> %c</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">label</span><span style="color:#0A5F8F"> %pos</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">label</span><span style="color:#0A5F8F"> %neg</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">pos:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %a</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">call</span><span style="color:#0D6E66"> i32</span><span style="color:#AD1036"> @inc</span><span style="color:#2C313B">(</span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">)</span></span>
+<span class="line"><span style="color:#B5450B">  br</span><span style="color:#0D6E66"> label</span><span style="color:#0A5F8F"> %merge</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">neg:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %b</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">call</span><span style="color:#0D6E66"> i32</span><span style="color:#AD1036"> @dec</span><span style="color:#2C313B">(</span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">)</span></span>
+<span class="line"><span style="color:#B5450B">  br</span><span style="color:#0D6E66"> label</span><span style="color:#0A5F8F"> %merge</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">merge:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %r</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">phi</span><span style="color:#0D6E66"> i32</span><span style="color:#2C313B"> [ </span><span style="color:#0A5F8F">%a</span><span style="color:#2C313B">, </span><span style="color:#0A5F8F">%pos</span><span style="color:#2C313B"> ], [ </span><span style="color:#0A5F8F">%b</span><span style="color:#2C313B">, </span><span style="color:#0A5F8F">%neg</span><span style="color:#2C313B"> ]</span></span>
+<span class="line"><span style="color:#B5450B">  ret</span><span style="color:#0D6E66"> i32</span><span style="color:#0A5F8F"> %r</span></span>
+<span class="line"><span style="color:#2C313B">}</span></span></code></pre>
+<p><code>PGOInstrumentationGen</code> 之后，两个分支块各拿到一个计数器（实际数量取决于 MST；这里两个都是树外边的落点）：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="llvm"><code><span class="line"><span style="color:#AD1036">@__profn_classify</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">private</span><span style="color:#B5450B"> constant</span><span style="color:#2C313B"> [</span><span style="color:#6330C4">9</span><span style="color:#2C313B"> x </span><span style="color:#0D6E66">i8</span><span style="color:#2C313B">] </span><span style="color:#B5450B">c</span><span style="color:#0D6E66">&quot;classify\00&quot;</span></span>
+<span class="line"><span style="color:#B5450B">declare</span><span style="color:#0D6E66"> void</span><span style="color:#AD1036"> @llvm.instrprof.increment</span><span style="color:#2C313B">(ptr, </span><span style="color:#0D6E66">i64</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#2C313B">)</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#B5450B">define</span><span style="color:#0D6E66"> i32</span><span style="color:#AD1036"> @classify</span><span style="color:#2C313B">(</span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">) {</span></span>
+<span class="line"><span style="color:#AD1036">entry:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %c</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">icmp</span><span style="color:#B5450B"> sgt</span><span style="color:#0D6E66"> i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">, </span><span style="color:#6330C4">0</span></span>
+<span class="line"><span style="color:#B5450B">  br</span><span style="color:#0D6E66"> i1</span><span style="color:#0A5F8F"> %c</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">label</span><span style="color:#0A5F8F"> %pos</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">label</span><span style="color:#0A5F8F"> %neg</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">pos:</span></span>
+<span class="line"><span style="color:#B5450B">  call</span><span style="color:#0D6E66"> void</span><span style="color:#AD1036"> @llvm.instrprof.increment</span><span style="color:#2C313B">(ptr </span><span style="color:#AD1036">@__profn_classify</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i64</span><span style="color:#6330C4"> 146835647075900052</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#6330C4"> 2</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#6330C4"> 0</span><span style="color:#2C313B">)</span></span>
+<span class="line"><span style="color:#0A5F8F">  %a</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">call</span><span style="color:#0D6E66"> i32</span><span style="color:#AD1036"> @inc</span><span style="color:#2C313B">(</span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">)</span></span>
+<span class="line"><span style="color:#B5450B">  br</span><span style="color:#0D6E66"> label</span><span style="color:#0A5F8F"> %merge</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">neg:</span></span>
+<span class="line"><span style="color:#B5450B">  call</span><span style="color:#0D6E66"> void</span><span style="color:#AD1036"> @llvm.instrprof.increment</span><span style="color:#2C313B">(ptr </span><span style="color:#AD1036">@__profn_classify</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i64</span><span style="color:#6330C4"> 146835647075900052</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#6330C4"> 2</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#6330C4"> 1</span><span style="color:#2C313B">)</span></span>
+<span class="line"><span style="color:#0A5F8F">  %b</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">call</span><span style="color:#0D6E66"> i32</span><span style="color:#AD1036"> @dec</span><span style="color:#2C313B">(</span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">)</span></span>
+<span class="line"><span style="color:#B5450B">  br</span><span style="color:#0D6E66"> label</span><span style="color:#0A5F8F"> %merge</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">merge:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %r</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">phi</span><span style="color:#0D6E66"> i32</span><span style="color:#2C313B"> [ </span><span style="color:#0A5F8F">%a</span><span style="color:#2C313B">, </span><span style="color:#0A5F8F">%pos</span><span style="color:#2C313B"> ], [ </span><span style="color:#0A5F8F">%b</span><span style="color:#2C313B">, </span><span style="color:#0A5F8F">%neg</span><span style="color:#2C313B"> ]</span></span>
+<span class="line"><span style="color:#B5450B">  ret</span><span style="color:#0D6E66"> i32</span><span style="color:#0A5F8F"> %r</span></span>
+<span class="line"><span style="color:#2C313B">}</span></span></code></pre>
+<p><code>PGOInstrumentationUse</code> 读回 profile 后，<code>increment</code> 消失，分支上多出权重：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="llvm"><code><span class="line"><span style="color:#B5450B">define</span><span style="color:#0D6E66"> i32</span><span style="color:#AD1036"> @classify</span><span style="color:#2C313B">(</span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">) </span><span style="color:#0A5F8F">!prof</span><span style="color:#2C313B"> !</span><span style="color:#6330C4">0</span><span style="color:#2C313B"> {</span></span>
+<span class="line"><span style="color:#AD1036">entry:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %c</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">icmp</span><span style="color:#B5450B"> sgt</span><span style="color:#0D6E66"> i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">, </span><span style="color:#6330C4">0</span></span>
+<span class="line"><span style="color:#B5450B">  br</span><span style="color:#0D6E66"> i1</span><span style="color:#0A5F8F"> %c</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">label</span><span style="color:#0A5F8F"> %pos</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">label</span><span style="color:#0A5F8F"> %neg</span><span style="color:#2C313B">, </span><span style="color:#0A5F8F">!prof</span><span style="color:#2C313B"> !</span><span style="color:#6330C4">1</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">pos:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %a</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">call</span><span style="color:#0D6E66"> i32</span><span style="color:#AD1036"> @inc</span><span style="color:#2C313B">(</span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">)</span></span>
+<span class="line"><span style="color:#B5450B">  br</span><span style="color:#0D6E66"> label</span><span style="color:#0A5F8F"> %merge</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">neg:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %b</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">call</span><span style="color:#0D6E66"> i32</span><span style="color:#AD1036"> @dec</span><span style="color:#2C313B">(</span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %x</span><span style="color:#2C313B">)</span></span>
+<span class="line"><span style="color:#B5450B">  br</span><span style="color:#0D6E66"> label</span><span style="color:#0A5F8F"> %merge</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">merge:</span></span>
+<span class="line"><span style="color:#0A5F8F">  %r</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">phi</span><span style="color:#0D6E66"> i32</span><span style="color:#2C313B"> [ </span><span style="color:#0A5F8F">%a</span><span style="color:#2C313B">, </span><span style="color:#0A5F8F">%pos</span><span style="color:#2C313B"> ], [ </span><span style="color:#0A5F8F">%b</span><span style="color:#2C313B">, </span><span style="color:#0A5F8F">%neg</span><span style="color:#2C313B"> ]</span></span>
+<span class="line"><span style="color:#B5450B">  ret</span><span style="color:#0D6E66"> i32</span><span style="color:#0A5F8F"> %r</span></span>
+<span class="line"><span style="color:#2C313B">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#0A5F8F">!0</span><span style="color:#2C313B"> = !{!</span><span style="color:#0D6E66">&quot;function_entry_count&quot;</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i64</span><span style="color:#6330C4"> 1200000</span><span style="color:#2C313B">}</span></span>
+<span class="line"><span style="color:#0A5F8F">!1</span><span style="color:#2C313B"> = !{!</span><span style="color:#0D6E66">&quot;branch_weights&quot;</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#6330C4"> 1180000</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#6330C4"> 20000</span><span style="color:#2C313B">}</span></span></code></pre>
+<p><code>branch_weights</code> 的每个元素是 32 位权重。计数很大时 <code>setProfMetadata</code> 会按比例下采样；比例保住了，绝对计数不在元数据里。要看绝对值，回到 <code>.profdata</code>，不要从 <code>!prof</code> 反推。</p>
+<p><code>select</code> 也吃同一套数据，但元数据挂在选择指令上：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="llvm"><code><span class="line"><span style="color:#0A5F8F">%r</span><span style="color:#2C313B"> = </span><span style="color:#B5450B">select</span><span style="color:#0D6E66"> i1</span><span style="color:#0A5F8F"> %c</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %a</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#0A5F8F"> %b</span><span style="color:#2C313B">, </span><span style="color:#0A5F8F">!prof</span><span style="color:#2C313B"> !</span><span style="color:#6330C4">2</span></span>
+<span class="line"><span style="color:#0A5F8F">!2</span><span style="color:#2C313B"> = !{!</span><span style="color:#0D6E66">&quot;branch_weights&quot;</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#6330C4"> 1180000</span><span style="color:#2C313B">, </span><span style="color:#0D6E66">i32</span><span style="color:#6330C4"> 20000</span><span style="color:#2C313B">}</span></span></code></pre>
+<h2 id="后续优化点">后续优化点</h2>
+<p><code>branch_weights</code> 是原始边概率。<code>BranchProbabilityInfo</code>（BPI）和 <code>BlockFrequencyInfo</code>（BFI）把它们沿 CFG 传播成每个块的频率，之后的 pass 都通过这两个 analysis 提问。</p>
+<table>
+<thead>
+<tr>
+<th>消费者</th>
+<th>读什么</th>
+<th>用来做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>inliner</td>
+<td>调用点频率</td>
+<td>与 callee cost 比较，决定是否内联</td>
+</tr>
+<tr>
+<td><code>LoopUnrollPass</code></td>
+<td>循环头/回边频率、trip count 估计</td>
+<td>选展开因子，避免展开冷循环</td>
+</tr>
+<tr>
+<td><code>LoopVectorize</code></td>
+<td>循环体频率与分支概率</td>
+<td>计算向量化收益，决定是否生成尾部</td>
+</tr>
+<tr>
+<td><code>LICM</code></td>
+<td>循环块频率</td>
+<td>判断外提/下沉是否值得</td>
+</tr>
+<tr>
+<td><code>SimplifyCFG</code> / <code>JumpThreading</code></td>
+<td>边概率</td>
+<td>折叠不可达块、复制热路径、合并冷块</td>
+</tr>
+<tr>
+<td><code>MachineBlockPlacement</code> / <code>MachineFunctionSplitter</code></td>
+<td>MBFI</td>
+<td>热块放一起，冷块拆到冷 section</td>
+</tr>
+<tr>
+<td>寄存器分配</td>
+<td>块频率</td>
+<td>估计 spill 代价，热块里的溢出更贵</td>
+</tr>
+</tbody>
+</table>
+<p>两个细节：</p>
+<ul>
+<li><strong>权重不是布尔值。</strong> <code>90/10</code> 和 <code>99/1</code> 对 BPI 都是「大概率」，但 BFI 传播到循环里会放大差别；不要只看一条分支的比例。</li>
+<li><strong><code>llvm.expect</code> 可能和 profile 打架。</strong> 源码里的 <code>likely</code> / <code>unlikely</code> 是程序员的先验，profile 是运行事实。二者矛盾时，<code>Misexpect</code> 会报 warning；最终以哪边为准取决于 pass 的读取顺序，不要假设 <code>expect</code> 永远赢。</li>
+</ul>
+<h2 id="代价与坑">代价与坑</h2>
+<ul>
+<li><strong>循环里的 RMW 很贵。</strong> 每次迭代都 load / add / store 计数器会破坏优化。<code>InstrProfiling</code> 会在安全时做 counter promotion：把计数器提升到寄存器，循环结束再写回。<code>DoCounterPromotion</code> 在 <code>-O0</code> 关闭；<code>-mllvm -do-counter-promotion=false</code> 可以强制关掉。</li>
+<li><strong>多线程要原子更新。</strong> <code>-fprofile-update=atomic</code> 把计数器更新变成 atomic RMW；默认的非原子更新更快，但并发执行会丢计数。选择取决于被测程序，不是编译器能猜的。</li>
+<li><strong>gen 与 use 必须是同一个 CFG。</strong> MST 的边集、critical edge 的拆分、<code>select</code> 的数量都会进入 CFG hash。源码、优化级别、pass 管线任何一处变化都可能让计数对不上；这时 use 会警告并跳过，不会硬套。</li>
+<li><strong>零计数不等于不可达。</strong> 某条边在这次负载里为 0，<code>branch_weights</code> 可能写成 0；BPI 会把它当成极低概率，但不会自动证明它死了。真正的不可达仍然要由 CFG 和常量分析证明。</li>
+<li><strong>权重会被缩放。</strong> 32 位存储意味着大计数会被按比例压缩；<code>branch_weights</code> 适合比较比例，不适合当精确计数器。</li>
+<li><strong>不可约循环和 <code>indirectbr</code> 是边角。</strong> 这些 CFG 上 MST 和 critical edge 拆分有额外规则；看 <code>-pgo-view-counts</code> / <code>-pgo-emit-branch-prob</code> 的输出比读代码可靠。</li>
+</ul>
+<h2 id="自己跑一遍">自己跑一遍</h2>
+<p>不用真的跑程序，先看生成侧插了什么：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#AD1036">cat</span><span style="color:#B5450B"> &gt;</span><span style="color:#2C313B"> diamond.ll</span><span style="color:#B5450B"> &lt;&lt;</span><span style="color:#0D6E66">&#39;EOF&#39;</span></span>
+<span class="line"><span style="color:#0D6E66">define i32 @classify(i32 %x) {</span></span>
+<span class="line"><span style="color:#0D6E66">entry:</span></span>
+<span class="line"><span style="color:#0D6E66">  %c = icmp sgt i32 %x, 0</span></span>
+<span class="line"><span style="color:#0D6E66">  br i1 %c, label %pos, label %neg</span></span>
+<span class="line"><span style="color:#0D6E66">pos:</span></span>
+<span class="line"><span style="color:#0D6E66">  %a = call i32 @inc(i32 %x)</span></span>
+<span class="line"><span style="color:#0D6E66">  br label %merge</span></span>
+<span class="line"><span style="color:#0D6E66">neg:</span></span>
+<span class="line"><span style="color:#0D6E66">  %b = call i32 @dec(i32 %x)</span></span>
+<span class="line"><span style="color:#0D6E66">  br label %merge</span></span>
+<span class="line"><span style="color:#0D6E66">merge:</span></span>
+<span class="line"><span style="color:#0D6E66">  %r = phi i32 [ %a, %pos ], [ %b, %neg ]</span></span>
+<span class="line"><span style="color:#0D6E66">  ret i32 %r</span></span>
+<span class="line"><span style="color:#0D6E66">}</span></span>
+<span class="line"><span style="color:#0D6E66">declare i32 @inc(i32)</span></span>
+<span class="line"><span style="color:#0D6E66">declare i32 @dec(i32)</span></span>
+<span class="line"><span style="color:#0D6E66">EOF</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">opt</span><span style="color:#2C313B"> -passes=</span><span style="color:#0D6E66">&#39;pgo-instr-gen,instrprof&#39;</span><span style="color:#2C313B"> -S</span><span style="color:#2C313B"> diamond.ll</span><span style="color:#2C313B"> -o</span><span style="color:#2C313B"> diamond.instr.ll</span></span>
+<span class="line"><span style="color:#AD1036">grep</span><span style="color:#2C313B"> -n</span><span style="color:#0D6E66"> &#39;instrprof.increment\|__profc&#39;</span><span style="color:#2C313B"> diamond.instr.ll</span></span></code></pre>
+<p>想看 use 侧如何把权重变成 BFI，手写一个带 <code>!prof</code> 的版本：</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#AD1036">cat</span><span style="color:#B5450B"> &gt;</span><span style="color:#2C313B"> diamond.prof.ll</span><span style="color:#B5450B"> &lt;&lt;</span><span style="color:#0D6E66">&#39;EOF&#39;</span></span>
+<span class="line"><span style="color:#0D6E66">define i32 @classify(i32 %x) !prof !0 {</span></span>
+<span class="line"><span style="color:#0D6E66">entry:</span></span>
+<span class="line"><span style="color:#0D6E66">  %c = icmp sgt i32 %x, 0</span></span>
+<span class="line"><span style="color:#0D6E66">  br i1 %c, label %pos, label %neg, !prof !1</span></span>
+<span class="line"><span style="color:#0D6E66">pos:</span></span>
+<span class="line"><span style="color:#0D6E66">  %a = call i32 @inc(i32 %x)</span></span>
+<span class="line"><span style="color:#0D6E66">  br label %merge</span></span>
+<span class="line"><span style="color:#0D6E66">neg:</span></span>
+<span class="line"><span style="color:#0D6E66">  %b = call i32 @dec(i32 %x)</span></span>
+<span class="line"><span style="color:#0D6E66">  br label %merge</span></span>
+<span class="line"><span style="color:#0D6E66">merge:</span></span>
+<span class="line"><span style="color:#0D6E66">  %r = phi i32 [ %a, %pos ], [ %b, %neg ]</span></span>
+<span class="line"><span style="color:#0D6E66">  ret i32 %r</span></span>
+<span class="line"><span style="color:#0D6E66">}</span></span>
+<span class="line"><span style="color:#0D6E66">declare i32 @inc(i32)</span></span>
+<span class="line"><span style="color:#0D6E66">declare i32 @dec(i32)</span></span>
+<span class="line"><span style="color:#0D6E66">!0 = !{!&quot;function_entry_count&quot;, i64 1200000}</span></span>
+<span class="line"><span style="color:#0D6E66">!1 = !{!&quot;branch_weights&quot;, i32 1180000, i32 20000}</span></span>
+<span class="line"><span style="color:#0D6E66">EOF</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#AD1036">opt</span><span style="color:#2C313B"> -passes=</span><span style="color:#0D6E66">&#39;print&lt;block-freq&gt;&#39;</span><span style="color:#2C313B"> -disable-output</span><span style="color:#2C313B"> diamond.prof.ll</span></span></code></pre>
+<p>第一条命令在 LLVM 23.1.4 上会把 <code>pgo-instr-gen</code> 与 <code>instrprof</code> 串起来；如果你用的构建没有 <code>instrprof</code> lowering，单独跑 <code>-passes=pgo-instr-gen</code> 也能看到没有降低的 intrinsic。</p></div><p class="pgo__source" data-astro-cid-gjgqh7qc>在 LLVM 源码中：<a href="https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/llvm/lib/Transforms/Instrumentation/PGOInstrumentation.cpp" target="_blank" rel="noopener noreferrer" data-astro-cid-gjgqh7qc><code data-astro-cid-gjgqh7qc>llvm/lib/Transforms/Instrumentation/PGOInstrumentation.cpp</code> ↗</a></p><section class="related" aria-labelledby="related-title" data-astro-cid-gjgqh7qc><h2 id="related-title" data-astro-cid-gjgqh7qc>图鉴里的消费者</h2><ul class="related__list" data-astro-cid-gjgqh7qc><li data-astro-cid-gjgqh7qc><a class="related__link" href="/passatlas/passes/inliner/" data-astro-cid-gjgqh7qc><span data-astro-cid-gjgqh7qc>inliner</span><span aria-hidden="true" data-astro-cid-gjgqh7qc>→</span></a></li></ul></section><nav class="other" aria-labelledby="other-title" data-astro-cid-gjgqh7qc><h2 id="other-title" data-astro-cid-gjgqh7qc>其它采样点</h2><ul class="other__list" data-astro-cid-gjgqh7qc><li data-astro-cid-gjgqh7qc><a href="/passatlas/passes/pgo-instr-gen/function-entry/" data-astro-cid-gjgqh7qc><span class="other__name" data-astro-cid-gjgqh7qc>function-entry</span><span class="other__sub" data-astro-cid-gjgqh7qc>函数入口计数</span><code data-astro-cid-gjgqh7qc>function_entry_count</code></a></li><li data-astro-cid-gjgqh7qc><a href="/passatlas/passes/pgo-instr-gen/indirect-call/" data-astro-cid-gjgqh7qc><span class="other__name" data-astro-cid-gjgqh7qc>indirect-call</span><span class="other__sub" data-astro-cid-gjgqh7qc>间接调用目标</span><code data-astro-cid-gjgqh7qc>VP · i32 0</code></a></li><li data-astro-cid-gjgqh7qc><a href="/passatlas/passes/pgo-instr-gen/memop-size/" data-astro-cid-gjgqh7qc><span class="other__name" data-astro-cid-gjgqh7qc>memop-size</span><span class="other__sub" data-astro-cid-gjgqh7qc>内存操作长度</span><code data-astro-cid-gjgqh7qc>VP · i32 1</code></a></li><li data-astro-cid-gjgqh7qc><a href="/passatlas/passes/pgo-instr-gen/vtable/" data-astro-cid-gjgqh7qc><span class="other__name" data-astro-cid-gjgqh7qc>vtable</span><span class="other__sub" data-astro-cid-gjgqh7qc>虚表地址点（实验）</span><code data-astro-cid-gjgqh7qc>VP · i32 2</code></a></li></ul></nav><nav class="pager" aria-label="上一个 / 下一个采样点" data-astro-cid-gjgqh7qc><a class="pager__item pager__item--prev" href="/passatlas/passes/pgo-instr-gen/function-entry/" data-astro-cid-gjgqh7qc><span class="pager__dir" data-astro-cid-gjgqh7qc>← 上一个</span><span class="pager__name" data-astro-cid-gjgqh7qc>function-entry</span></a><a class="pager__item pager__item--next" href="/passatlas/passes/pgo-instr-gen/indirect-call/" data-astro-cid-gjgqh7qc><span class="pager__dir" data-astro-cid-gjgqh7qc>下一个 →</span><span class="pager__name" data-astro-cid-gjgqh7qc>indirect-call</span></a></nav><p class="pgo__edit" data-astro-cid-gjgqh7qc><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/pgo/zh/basic-block.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-gjgqh7qc>发现错误？在 GitHub 上编辑这一页 ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="页脚导航" data-astro-cid-nns7i3if><a href="/passatlas/passes/" data-astro-cid-nns7i3if>图鉴目录</a><a href="/passatlas/ir/" data-astro-cid-nns7i3if>CFG 实验室</a><a href="/passatlas/about/" data-astro-cid-nns7i3if>关于本站</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM Pass 官方文档<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM 源码<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>目标版本</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>内容许可</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>构建</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>写给想知道「IR 为什么变了」的人。</span></div></footer></body></html>

@@ -1,0 +1,190 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>LATTICE · Planning as a scheduling contract · PassAtlas</title><meta name="description" content="LATTICE turns static memory planning into a first-class contract that the NPU scheduler must honour — MPAS reorders commands to shape the lifetime geometry, DLR materialises that geometry as addresses, spill/reload events and access-level reuse constraints, and CPE recovers makespan only inside what the contract allows. Deleting the reuse constraints immediately produces 36,399 ownership violations."><link rel="canonical" href="https://whiteice1024.github.io/passatlas/en/planning/lattice/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/planning/lattice/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/planning/lattice/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/planning/lattice/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="en_US"><meta property="og:locale:alternate" content="zh_CN"><meta property="og:title" content="LATTICE · Planning as a scheduling contract · PassAtlas"><meta property="og:description" content="LATTICE turns static memory planning into a first-class contract that the NPU scheduler must honour — MPAS reorders commands to shape the lifetime geometry, DLR materialises that geometry as addresses, spill/reload events and access-level reuse constraints, and CPE recovers makespan only inside what the contract allows. Deleting the reuse constraints immediately produces 36,399 ownership violations."><meta property="og:url" content="https://whiteice1024.github.io/passatlas/en/planning/lattice/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="LATTICE · Planning as a scheduling contract · PassAtlas"><meta name="twitter:description" content="LATTICE turns static memory planning into a first-class contract that the NPU scheduler must honour — MPAS reorders commands to shape the lifetime geometry, DLR materialises that geometry as addresses, spill/reload events and access-level reuse constraints, and CPE recovers makespan only inside what the contract allows. Deleting the reuse constraints immediately produces 36,399 ownership violations."><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><style>.plan[data-astro-cid-wrrt6fxi]{padding-top:28px}.crumbs[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--faint);flex-wrap:wrap;align-items:center;gap:8px;font-size:11.5px;display:flex}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted);text-decoration:none}.crumbs[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{color:var(--accent-strong);text-decoration:underline}.plan__head[data-astro-cid-wrrt6fxi]{border-bottom:1px solid var(--line);max-width:860px;margin-top:26px;padding-bottom:clamp(24px,4vw,36px)}.plan__title[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:-.035em;color:var(--ink);margin-top:10px;font-size:clamp(32px,5.6vw,52px);font-weight:600}.plan__sub[data-astro-cid-wrrt6fxi]{font-family:var(--font-display);color:var(--muted);margin-top:6px;font-size:clamp(17px,2vw,20px)}.plan__summary[data-astro-cid-wrrt6fxi]{max-width:740px;margin-top:16px}.plan__body[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);margin-top:clamp(34px,5vw,52px)}.plan__sources[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb, var(--surface) 70%, transparent);margin-top:32px;padding:18px 20px}.plan__sources[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{letter-spacing:.04em;text-transform:uppercase;color:var(--faint);font-size:15px;font-family:var(--font-mono);font-weight:500}.plan__source-list[data-astro-cid-wrrt6fxi]{gap:6px;margin:12px 0 0;padding:0;font-size:13px;list-style:none;display:grid}.plan__source-list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--accent-strong);word-break:break-word}.others[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);margin-top:36px;padding-top:24px}.others[data-astro-cid-wrrt6fxi] h2[data-astro-cid-wrrt6fxi]{font-size:18px}.others__list[data-astro-cid-wrrt6fxi]{gap:8px;margin:12px 0 0;padding:0;list-style:none;display:grid}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);align-items:baseline;gap:12px;padding:10px 12px;text-decoration:none;display:flex}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);color:var(--accent-strong)}.others__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);font-size:13px;font-weight:600}.others__sub[data-astro-cid-wrrt6fxi]{color:var(--muted);font-size:12.5px}.others__list[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]>span[data-astro-cid-wrrt6fxi]:last-child{margin-left:auto}.pager[data-astro-cid-wrrt6fxi]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);grid-template-columns:1fr 1fr;gap:14px;margin-top:40px;padding-top:24px;display:grid}.pager__item[data-astro-cid-wrrt6fxi]{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:border-color .18s var(--ease), transform .18s var(--ease);gap:4px;padding:14px 16px;text-decoration:none;display:grid}.pager__item[data-astro-cid-wrrt6fxi]:hover{border-color:var(--line-strong);transform:translateY(-2px)}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:right}.pager__dir[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);letter-spacing:.08em;color:var(--faint);font-size:10.5px}.pager__name[data-astro-cid-wrrt6fxi]{font-family:var(--font-mono);color:var(--ink);font-size:16px}.plan__edit[data-astro-cid-wrrt6fxi]{color:var(--faint);margin-top:26px;font-size:12.5px}.plan__edit[data-astro-cid-wrrt6fxi] a[data-astro-cid-wrrt6fxi]{color:var(--muted)}@media (width<=560px){.pager[data-astro-cid-wrrt6fxi]{grid-template-columns:1fr}.pager__item--next[data-astro-cid-wrrt6fxi]{text-align:left}}
+</style><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">Skip to content</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/en/" aria-label="PassAtlas home" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass Atlas</span></span></a><nav class="nav" aria-label="Main navigation" data-astro-cid-fzpbxy5g><a href="/passatlas/en/passes/" data-astro-cid-fzpbxy5g>Passes</a><a href="/passatlas/en/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/en/iree/" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/en/planning/" aria-current="page" data-astro-cid-fzpbxy5g>Planning</a><a href="/passatlas/en/ir/" data-astro-cid-fzpbxy5g>Lab</a><a href="/passatlas/en/about/" data-astro-cid-fzpbxy5g>About</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="Select language: English" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>English</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>EN</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="Select language" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/planning/lattice/" hreflang="zh-CN" lang="zh-CN" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/planning/lattice/" hreflang="en" lang="en" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>Current language</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="plan" data-astro-cid-wrrt6fxi><div class="container" data-astro-cid-wrrt6fxi><nav class="crumbs" aria-label="Breadcrumbs" data-astro-cid-wrrt6fxi><a href="/passatlas/en/" data-astro-cid-wrrt6fxi>PassAtlas</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><a href="/passatlas/en/planning/" data-astro-cid-wrrt6fxi>Planning</a><span aria-hidden="true" data-astro-cid-wrrt6fxi>/</span><span aria-current="page" data-astro-cid-wrrt6fxi>LATTICE</span></nav><header class="plan__head" data-astro-cid-wrrt6fxi><p class="eyebrow" data-astro-cid-wrrt6fxi>PLANNING · 08</p><h1 class="plan__title" data-astro-cid-wrrt6fxi>LATTICE</h1><p class="plan__sub" data-astro-cid-wrrt6fxi>Planning as a scheduling contract</p><p class="lead plan__summary" data-astro-cid-wrrt6fxi>LATTICE turns static memory planning into a first-class contract that the NPU scheduler must honour — MPAS reorders commands to shape the lifetime geometry, DLR materialises that geometry as addresses, spill/reload events and access-level reuse constraints, and CPE recovers makespan only inside what the contract allows. Deleting the reuse constraints immediately produces 36,399 ownership violations.</p></header><div class="prose plan__body" data-astro-cid-wrrt6fxi><h2 id="what-problem-does-it-solve">What problem does it solve</h2>
+<p>LATTICE targets Da Vinci-class NPUs: five on-chip tiers — L1, UB, L0A / L0B / L0C — with explicitly managed capacities (the paper’s default model uses 4096 / 1024 / 256 / 256 / 512 in trace units); compute commands run on the Cube / Vector / Scalar pipelines, MTE moves data between operators, and SPILL_OUT / SPILL_IN occupy MTE3 / MTE2. Every command is single-issue, and different pipelines may overlap.</p>
+<p>In this model, memory planning and command order <strong>determine each other</strong>, whereas classic DSA assumes they can be separated:</p>
+<ul>
+<li><strong>Topological legality does not imply memory equivalence.</strong> The same command DAG under different legal topological orders keeps only the original predecessor edges, yet the pre-layout logical L1+UB peak swings by <strong>21.2%–81.2%</strong> and the extra DDR traffic swings by 49.5%–67.7%;</li>
+<li><strong>Memory feasibility does not imply scheduling freedom.</strong> Once the plan is materialised (address binding plus spill decisions), address reuse introduces <strong>550,492 access-level reuse constraints</strong>; removing them while keeping the topology yields a shorter-looking schedule with <strong>36,399 ownership violations</strong>.</li>
+</ul>
+<p>So LATTICE does not chase a “better packer”. It turns the planning result into a <strong>first-class contract</strong> that later stages must preserve, materialises it deterministically in three phases, and checks it with two independent replays.</p>
+<h2 id="three-phases-and-one-contract">Three phases and one contract</h2>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>MPAS   memory-pressure-aware topological scheduling</span></span>
+<span class="line"><span>       pick a legal order σ(1) that reshapes the lifetime geometry (before binding)</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>DLR    deterministic linear repackaging</span></span>
+<span class="line"><span>       materialise: tiered addresses x*, event plan Λ*, reuse constraints E_reuse</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>CPE    critical-path enhancement that preserves the plan</span></span>
+<span class="line"><span>       refine resource order inside the freedom the contract leaves, to cut makespan</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>Contract  P_mem = (x*, Λ*, E_reuse)</span></span>
+<span class="line"><span>Fixed graph  G_fixed = E_prec ∪ E_spill ∪ E_reuse</span></span></code></pre>
+<p><code>E_spill</code> is built from acquire, access, spill-out, spill-in and release relations; it bounds every access with valid residency and backup periods. <code>E_reuse</code> is the ownership barrier for address reuse, with its direction fixed by the landed plan. Every later stage must preserve <code>P_mem</code>, or trigger replanning.</p>
+<h2 id="mpas-free-early-allocate-late">MPAS: free early, allocate late</h2>
+<p>MPAS is a deterministic Kahn traversal: at each step it takes the <strong>lexicographically smallest</strong> command from the ready set, keyed by</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>K_MPAS(v) = ( L(v), Δ(v), −C(v), inputpos(v), id(v) )</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>L(v)   FREE = 0, ordinary command = 1, ALLOC = 2   ← releases early, allocations late</span></span>
+<span class="line"><span>Δ(v)   FREE = −s_b, ALLOC = +s_b, otherwise 0      ← in the same class prefer large releases, small allocations</span></span>
+<span class="line"><span>C(v)   c_v + max_{w ∈ succ(v)} C(w)                ← downstream bottom level, to avoid slowing the critical path</span></span></code></pre>
+<p>The last two fields (input position, id) only break ties stably. A command enters the ready set only after all predecessors are issued, so the resulting order is legal by construction. MPAS <strong>only chooses the order and the induced lifetime intervals</strong> — physical addresses are still DLR’s job.</p>
+<p>That single step lowers the pre-layout logical peak by <strong>53.4%</strong> (geometric mean over six traces).</p>
+<h2 id="dlr-tiered-best-fit-and-cost-aware-victims">DLR: tiered best-fit and cost-aware victims</h2>
+<p>Given <code>σ(1)</code>, DLR scans the command stream and keeps, for every storage tier, an offset-sorted free list and a residency map.</p>
+<p><strong>Find a hole first.</strong> For a request of size <code>s_b</code> in tier <code>τ(b)</code>, the candidate holes are <code>C_b = { [o, o+ℓ) : ℓ ≥ s_b }</code>; when non-empty, a deterministic best-fit picks</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>(o*, ℓ*) = argmin_{[o, o+ℓ) ∈ C_b} (ℓ − s_b, o)      ← lexicographic: tightest fit, then lowest address</span></span></code></pre>
+<p>The operands of the current command are <strong>pinned</strong> while its memory state is prepared, so they cannot be evicted.</p>
+<p><strong>No hole, pick a victim.</strong> Let <code>ν_b(k)</code> be the next access to buffer <code>b</code> after scan position <code>k</code>, <code>ℓ_b</code> its last access, and the write-back cost <code>W_b = (α + β·s_b) + s_b</code>; for L1 / UB the victim maximises</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>K_victim(b, k) = ( 1_noWB(b), (ν_b(k) − k) / max(1, W_b), −ℓ_b, −id_b )</span></span></code></pre>
+<p><code>1_noWB</code> marks a residency that is already dead or safely rematerialisable — avoid needless write-backs first, then balance reuse distance against spill cost. If a future materialisation can rebuild the victim, drop it; otherwise emit an explicit SPILL_OUT. SPILL_IN is emitted only when a valid backup copy exists. L0A / L0B / L0C are near-compute scratch: DLR flushes them eagerly, preferring “no future use” and then “farthest next use”.</p>
+<p><strong>The key point: DLR does not output an offset table alone.</strong> Every allocation, materialisation, spill, reload, drop and release is anchored to a command phase, producing the event plan <code>Λ*</code>; when two residencies reuse the same physical range, DLR expands the ownership handover direction into access-level barriers <code>E_reuse</code>.</p>
+<p>The cost-aware victim policy also pays off measurably: under a fixed MPAS order it lowers DDR traffic by <strong>6.6%</strong> and spill count by <strong>4.4%</strong> versus LRU.</p>
+<h2 id="cpe-scheduling-freedom-inside-the-contract">CPE: scheduling freedom inside the contract</h2>
+<p>At the end of phase 2 the whole command stream is fully serialised to stay safe — call it <strong>Freeze</strong>. But <code>E_fixed</code> does not require that much serialisation; the surplus is just phase 2 being conservative.</p>
+<p>CPE first quantifies the freedom: <code>slack(v) = θ_v⁰ − θ̲_v</code>, the gap between the start time under Freeze and the earliest start under the fixed graph <code>G_fixed</code>. Positive slack is pure pipeline-order delay.</p>
+<p>Then it does two things:</p>
+<ol>
+<li>build a deterministic seed on <code>G_fixed</code> (predicted completion, downstream criticality, slack, resource idle gaps, stable input order);</li>
+<li>from that better legal order, extract a critical chain and enumerate adjacent same-pipeline swaps in a <strong>bounded neighbourhood</strong> (at most 2 passes, 4 candidate moves).</li>
+</ol>
+<p>A candidate <code>ρ′</code> is accepted only if all five hold:</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>1  G_aug(ρ′) is acyclic and preserves E_fixed</span></span>
+<span class="line"><span>2  every real pipeline stays single-issue</span></span>
+<span class="line"><span>3  x*, Λ*, reuse directions, physical residency peak, spill count, DDR traffic are unchanged</span></span>
+<span class="line"><span>4  the independent verifier accepts it</span></span>
+<span class="line"><span>5  T_exec(ρ′) &lt; T_exec(ρ)</span></span></code></pre>
+<p>If none qualifies, Freeze is returned as a non-regressing fallback. CPE cuts the geometric-mean makespan by a further <strong>12.1%</strong>; per workload the two FlashAttention traces gain most (28.2% / 27.7%) because their heterogeneous pipelines expose the most slack, while the convolution trace gains only 6.0%.</p>
+<h2 id="verification-two-independent-replays">Verification: two independent replays</h2>
+<p>LATTICE’s “verifiable” is not an adjective, it is two replays:</p>
+<ul>
+<li><strong>planning-level replay</strong>: command coverage, event anchoring, tier capacities, residency state transitions, backup-copy validity, operand availability, physical address disjointness;</li>
+<li><strong>timing-level replay</strong>: every edge of <code>E_fixed ∪ E_pipe(ρ)</code>, ownership handovers, single-issue execution, acyclicity.</li>
+</ul>
+<p>Both replays <strong>recompute</strong> the physical residency peak, DDR traffic and spill count, and require an accepted CPE result to match phase 2 exactly. The diagnostic experiments quantify why the contract is needed:</p>
+<table>
+<thead>
+<tr>
+<th>Strategy</th>
+<th>Legal</th>
+<th>Reuse violations</th>
+<th>makespan / Freeze</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ignore (drop <code>E_reuse</code>)</td>
+<td>0 / 6</td>
+<td>36,399</td>
+<td>0.533 (infeasible)</td>
+</tr>
+<tr>
+<td>Freeze (full phase-2 order)</td>
+<td>6 / 6</td>
+<td>0</td>
+<td>1.000</td>
+</tr>
+<tr>
+<td>CPE (contract preserved)</td>
+<td>6 / 6</td>
+<td>0</td>
+<td>0.879</td>
+</tr>
+</tbody>
+</table>
+<p>The reverse interface was checked as well: reusing the address/event plan generated for the MPAS order on the Stable order makes the verifier report <strong>265,988</strong> event-anchoring, residency, backup-state, capacity or address errors across 6/6 plans. The conclusion is blunt — <strong>once a plan is materialised, any order change must preserve the contract, otherwise it must replan</strong>.</p>
+<h2 id="experiment-scale-and-results">Experiment scale and results</h2>
+<p>Six command DAGs from Da Vinci NPU flows (two each of convolution, FlashAttention and matmul), totalling <strong>82,470 commands, 165,562 predecessor edges and 25,920 explicit allocations</strong>; traces range from 1.7K to 36.1K commands. Baselines are command-level instantiations of HMCOS, COSMA, MAGIS and EDA, plus a stable-order reference <strong>Base</strong>.</p>
+<table>
+<thead>
+<tr>
+<th>Versus</th>
+<th style="text-align:right">Peak memory</th>
+<th style="text-align:right">Extra DDR traffic</th>
+<th style="text-align:right">Spill count</th>
+<th style="text-align:right">makespan</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Base</td>
+<td style="text-align:right">−38.3%</td>
+<td style="text-align:right">−62.0%</td>
+<td style="text-align:right">−64.9%</td>
+<td style="text-align:right">−57.5%</td>
+</tr>
+<tr>
+<td>strongest external method per metric</td>
+<td style="text-align:right">−18.3%</td>
+<td style="text-align:right">−20.4%</td>
+<td style="text-align:right">−14.1%</td>
+<td style="text-align:right">−16.3%</td>
+</tr>
+</tbody>
+</table>
+<p>All 24 workload–metric comparisons are best or tied-best; the single best cell is Conv-0, with −53.7% peak, −42.7% DDR traffic, −8.5% spills and −30.3% makespan against the strongest external result. The price is compile time: 2,353.7–434,607.5 ms in total, dominated by CPE (every candidate order gets a full timing evaluation plus verification). CPE is <strong>optional</strong> — disabling it returns the verified MPAS+DLR+Freeze plan, so the fixed envelope doubles as a search-quality ↔ compile-time knob.</p>
+<h2 id="how-it-differs-from-classic-dsa">How it differs from classic DSA</h2>
+<table>
+<thead>
+<tr>
+<th>Dimension</th>
+<th>Classic DSA</th>
+<th>LATTICE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Address space</td>
+<td>one contiguous arena</td>
+<td>five on-chip tiers with fixed capacities</td>
+</tr>
+<tr>
+<td>Lifetime source</td>
+<td>static liveness</td>
+<td>determined by command order; the order itself is a decision variable</td>
+</tr>
+<tr>
+<td>Planning time</td>
+<td>after scheduling</td>
+<td>during scheduling (MPAS reshapes first)</td>
+</tr>
+<tr>
+<td>Failure handling</td>
+<td>peak grows, still legal</td>
+<td>spill to DDR, or drop and rematerialise</td>
+</tr>
+<tr>
+<td>Relation to scheduling</td>
+<td>decoupled, one-shot placement</td>
+<td>contract: <code>E_reuse</code> constrains later ordering</td>
+</tr>
+<tr>
+<td>Objective</td>
+<td>minimise peak</td>
+<td>peak + DDR traffic + spills + makespan</td>
+</tr>
+</tbody>
+</table>
+<h2 id="reproduction-in-this-workspace">Reproduction in this workspace</h2>
+<p>This workspace has a runnable reproduction of the paper’s algorithms 1–3 on a synthetic 15-command, 5-buffer instance (capacities scaled down from the paper’s Table II to L1 = 768, UB = 256, L0 = 128). The numbers belong to that instance only:</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>MPAS   logical peak 2048 → 1024</span></span>
+<span class="line"><span>DLR    7 residencies (including history), SPILL_OUT 2, extra DDR traffic 4696</span></span>
+<span class="line"><span>       (1174 each = 150 + 2×512), physical residency peak M_res = 640 ≤ 768</span></span>
+<span class="line"><span>       E_reuse 5, |Λ*| = 12 (e15…e26), planning-level verification PASS</span></span>
+<span class="line"><span>CPE    Freeze 3802 → 3208 ms (−15.6%), trajectory freeze→seed only,</span></span>
+<span class="line"><span>       no swap accepted, timing-level verification PASS</span></span>
+<span class="line"><span>diag   drop E_reuse → 1 ownership violation → verifier rejects</span></span></code></pre>
+<p>The scale is far from the paper: 82,470 commands and 36,399 violations there, 15 commands and 1 violation here. <strong>The reproduction validates the mechanism, it does not produce paper-level conclusions</strong>; the paper’s −18.3% / −20.4% / −14.1% / −16.3% and its 12.1% can only be cited from the paper. The full numbers from all three experiments are on <a href="/passatlas/en/planning/bench/">Benchmarks</a>.</p></div><section class="plan__sources" aria-labelledby="sources-title" data-astro-cid-wrrt6fxi><h2 id="sources-title" data-astro-cid-wrrt6fxi>Sources</h2><ul class="plan__source-list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="https://arxiv.org/abs/2607.17422" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>LATTICE · Constraint-directed scheduling, memory planning and pipeline refinement for NPUs (arXiv:2607.17422) ↗</a></li></ul></section><nav class="others" aria-labelledby="others-title" data-astro-cid-wrrt6fxi><h2 id="others-title" data-astro-cid-wrrt6fxi>Other Planning pages</h2><ul class="others__list" data-astro-cid-wrrt6fxi><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/overview/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Memory Planning</span><span class="others__sub" data-astro-cid-wrrt6fxi>From lifetimes to addresses</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/dsa/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Storage Allocation</span><span class="others__sub" data-astro-cid-wrrt6fxi>The DSA approximation chain</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/static/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Static Planners</span><span class="others__sub" data-astro-cid-wrrt6fxi>Offsets fixed at compile time</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/arena/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Certified Arena</span><span class="others__sub" data-astro-cid-wrrt6fxi>Planning you can certify</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/runtime/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Runtime Reuse</span><span class="others__sub" data-astro-cid-wrrt6fxi>Queue progress as the reclaim clock</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/kv-cache/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>KV Cache</span><span class="others__sub" data-astro-cid-wrrt6fxi>Request lifetimes and paging</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/systems/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Systems</span><span class="others__sub" data-astro-cid-wrrt6fxi>Contracts, schedules, and granularity</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/constants/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Constants</span><span class="others__sub" data-astro-cid-wrrt6fxi>The 99% planning cannot touch</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/bench/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Benchmarks</span><span class="others__sub" data-astro-cid-wrrt6fxi>Packing quality, real workloads, and contracts</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li><li data-astro-cid-wrrt6fxi><a href="/passatlas/en/planning/reading-map/" data-astro-cid-wrrt6fxi><span class="others__name" data-astro-cid-wrrt6fxi>Reading Map</span><span class="others__sub" data-astro-cid-wrrt6fxi>Fifteen works, four routes</span><span aria-hidden="true" data-astro-cid-wrrt6fxi>→</span></a></li></ul></nav><nav class="pager" aria-label="Previous / next page" data-astro-cid-wrrt6fxi><a class="pager__item" href="/passatlas/en/planning/systems/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>← Previous</span><span class="pager__name" data-astro-cid-wrrt6fxi>Systems</span></a><a class="pager__item pager__item--next" href="/passatlas/en/planning/constants/" data-astro-cid-wrrt6fxi><span class="pager__dir" data-astro-cid-wrrt6fxi>Next →</span><span class="pager__name" data-astro-cid-wrrt6fxi>Constants</span></a></nav><p class="plan__edit" data-astro-cid-wrrt6fxi><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/planning/en/lattice.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-wrrt6fxi>Found a mistake? Edit this page on GitHub ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="Footer navigation" data-astro-cid-nns7i3if><a href="/passatlas/en/passes/" data-astro-cid-nns7i3if>Pass index</a><a href="/passatlas/en/ir/" data-astro-cid-nns7i3if>CFG lab</a><a href="/passatlas/en/about/" data-astro-cid-nns7i3if>About this site</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM pass documentation<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM source<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>Target version</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>License</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>Built with</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>For everyone who wants to know why the IR changed.</span></div></footer></body></html>

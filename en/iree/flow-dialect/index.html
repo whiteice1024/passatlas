@@ -1,0 +1,231 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>IREE Flow Dialect · Data flow, partitioning, and executables · PassAtlas</title><meta name="description" content="Flow splits a tensor program into host data flow and device compute. It forms dispatch regions, outlines them into executables, and leaves only flow.dispatch calls on the host."><link rel="canonical" href="https://whiteice1024.github.io/passatlas/en/iree/flow-dialect/"><link rel="alternate" hreflang="zh-CN" href="https://whiteice1024.github.io/passatlas/iree/flow-dialect/"><link rel="alternate" hreflang="en" href="https://whiteice1024.github.io/passatlas/en/iree/flow-dialect/"><link rel="alternate" hreflang="x-default" href="https://whiteice1024.github.io/passatlas/iree/flow-dialect/"><link rel="icon" type="image/svg+xml" href="/passatlas/favicon.svg"><meta name="theme-color" content="#f7f3ea"><meta name="google-site-verification" content="i04eq2n6TyrqDYBWnlEh1QXuEIBkkXH74fwQ_E18lM8"><meta name="generator" content="Astro v7.4.7"><meta property="og:type" content="article"><meta property="og:site_name" content="PassAtlas"><meta property="og:locale" content="en_US"><meta property="og:locale:alternate" content="zh_CN"><meta property="og:title" content="IREE Flow Dialect · Data flow, partitioning, and executables · PassAtlas"><meta property="og:description" content="Flow splits a tensor program into host data flow and device compute. It forms dispatch regions, outlines them into executables, and leaves only flow.dispatch calls on the host."><meta property="og:url" content="https://whiteice1024.github.io/passatlas/en/iree/flow-dialect/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="IREE Flow Dialect · Data flow, partitioning, and executables · PassAtlas"><meta name="twitter:description" content="Flow splits a tensor program into host data flow and device compute. It forms dispatch regions, outlines them into executables, and leaves only flow.dispatch calls on the host."><link rel="stylesheet" href="/passatlas/_astro/BaseLayout.v_S-_v8R.css"><style>.iree[data-astro-cid-fehptgeu]{padding-top:28px}.crumbs[data-astro-cid-fehptgeu]{font-family:var(--font-mono);color:var(--faint);flex-wrap:wrap;align-items:center;gap:8px;font-size:11.5px;display:flex}.crumbs[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]{color:var(--muted);text-decoration:none}.crumbs[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]:hover{color:var(--accent-strong);text-decoration:underline}.iree__head[data-astro-cid-fehptgeu]{border-bottom:1px solid var(--line);max-width:860px;margin-top:26px;padding-bottom:clamp(24px,4vw,36px)}.iree__title[data-astro-cid-fehptgeu]{font-family:var(--font-mono);letter-spacing:-.035em;color:var(--ink);margin-top:10px;font-size:clamp(32px,5.6vw,52px);font-weight:600}.iree__sub[data-astro-cid-fehptgeu]{font-family:var(--font-display);color:var(--muted);margin-top:6px;font-size:clamp(17px,2vw,20px)}.iree__summary[data-astro-cid-fehptgeu]{max-width:740px;margin-top:16px}.iree__body[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);margin-top:clamp(34px,5vw,52px)}.iree__source[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb, var(--surface) 70%, transparent);color:var(--muted);margin-top:28px;padding:14px 16px;font-size:13px}.iree__source[data-astro-cid-fehptgeu] code[data-astro-cid-fehptgeu]{color:var(--accent-strong);word-break:break-all}.others[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);margin-top:36px;padding-top:24px}.others[data-astro-cid-fehptgeu] h2[data-astro-cid-fehptgeu]{font-size:18px}.others__list[data-astro-cid-fehptgeu]{gap:8px;margin:12px 0 0;padding:0;list-style:none;display:grid}.others__list[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);align-items:baseline;gap:12px;padding:10px 12px;text-decoration:none;display:flex}.others__list[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]:hover{border-color:var(--line-strong);color:var(--accent-strong)}.others__name[data-astro-cid-fehptgeu]{font-family:var(--font-mono);font-size:13px;font-weight:600}.others__sub[data-astro-cid-fehptgeu]{color:var(--muted);font-size:12.5px}.others__list[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]>span[data-astro-cid-fehptgeu]:last-child{margin-left:auto}.pager[data-astro-cid-fehptgeu]{max-width:var(--wrap-narrow);border-top:1px solid var(--line);grid-template-columns:1fr 1fr;gap:14px;margin-top:40px;padding-top:24px;display:grid}.pager__item[data-astro-cid-fehptgeu]{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:border-color .18s var(--ease), transform .18s var(--ease);gap:4px;padding:14px 16px;text-decoration:none;display:grid}.pager__item[data-astro-cid-fehptgeu]:hover{border-color:var(--line-strong);transform:translateY(-2px)}.pager__item--next[data-astro-cid-fehptgeu]{text-align:right}.pager__dir[data-astro-cid-fehptgeu]{font-family:var(--font-mono);letter-spacing:.08em;color:var(--faint);font-size:10.5px}.pager__name[data-astro-cid-fehptgeu]{font-family:var(--font-mono);color:var(--ink);font-size:16px}.iree__edit[data-astro-cid-fehptgeu]{color:var(--faint);margin-top:26px;font-size:12.5px}.iree__edit[data-astro-cid-fehptgeu] a[data-astro-cid-fehptgeu]{color:var(--muted)}@media (width<=560px){.pager[data-astro-cid-fehptgeu]{grid-template-columns:1fr}.pager__item--next[data-astro-cid-fehptgeu]{text-align:left}}
+</style><script type="module" src="/passatlas/_astro/page.B9z3XYQ5.js"></script></head><body><a class="skip-link" href="#main">Skip to content</a><header class="site-head" data-astro-cid-fzpbxy5g><div class="container site-head__inner" data-astro-cid-fzpbxy5g><a class="brand" href="/passatlas/en/" aria-label="PassAtlas home" data-astro-cid-fzpbxy5g><svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true" data-astro-cid-fzpbxy5g><rect x="3.5" y="3.5" width="25" height="25" rx="7.5" stroke="currentColor" stroke-opacity="0.22" data-astro-cid-fzpbxy5g></rect><path d="M9 11h9M9 16h6M9 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" data-astro-cid-fzpbxy5g></path><path d="M18.5 16h6m0 0-2.7-2.7M24.5 16l-2.7 2.7" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg><span class="brand__text" data-astro-cid-fzpbxy5g><strong data-astro-cid-fzpbxy5g>PassAtlas</strong><span data-astro-cid-fzpbxy5g>LLVM Pass Atlas</span></span></a><nav class="nav" aria-label="Main navigation" data-astro-cid-fzpbxy5g><a href="/passatlas/en/passes/" data-astro-cid-fzpbxy5g>Passes</a><a href="/passatlas/en/mlir/" data-astro-cid-fzpbxy5g>MLIR</a><a href="/passatlas/en/iree/" aria-current="page" data-astro-cid-fzpbxy5g>IREE</a><a href="/passatlas/en/planning/" data-astro-cid-fzpbxy5g>Planning</a><a href="/passatlas/en/ir/" data-astro-cid-fzpbxy5g>Lab</a><a href="/passatlas/en/about/" data-astro-cid-fzpbxy5g>About</a></nav><details class="lang" data-lang-select data-astro-cid-fzpbxy5g><summary aria-label="Select language: English" data-astro-cid-fzpbxy5g><svg class="lang__globe" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" data-astro-cid-fzpbxy5g><circle cx="8" cy="8" r="6.2" data-astro-cid-fzpbxy5g></circle><path d="M1.8 8h12.4M8 1.8c1.7 1.7 2.6 3.9 2.6 6.2S9.7 12.5 8 14.2C6.3 12.5 5.4 10.3 5.4 8S6.3 3.5 8 1.8Z" data-astro-cid-fzpbxy5g></path></svg><span class="lang__full" data-astro-cid-fzpbxy5g>English</span><span class="lang__short" aria-hidden="true" data-astro-cid-fzpbxy5g>EN</span><svg class="lang__chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-fzpbxy5g><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-fzpbxy5g></path></svg></summary><ul class="lang__menu" aria-label="Select language" data-astro-cid-fzpbxy5g><li data-astro-cid-fzpbxy5g><a href="/passatlas/iree/flow-dialect/" hreflang="zh-CN" lang="zh-CN" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>中文</span></a></li><li data-astro-cid-fzpbxy5g><a href="/passatlas/en/iree/flow-dialect/" hreflang="en" lang="en" aria-current="true" data-astro-cid-fzpbxy5g><span data-astro-cid-fzpbxy5g>English</span><span class="lang__check" aria-hidden="true" data-astro-cid-fzpbxy5g>✓</span><span class="sr-only" data-astro-cid-fzpbxy5g>Current language</span></a></li></ul></details><a class="repo" href="https://github.com/whiteice1024/passatlas" target="_blank" rel="noopener noreferrer" data-astro-cid-fzpbxy5g><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" data-astro-cid-fzpbxy5g><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" data-astro-cid-fzpbxy5g></path></svg><span data-astro-cid-fzpbxy5g>GitHub</span></a></div></header><script>
+  // 点击外部或按 Esc 时关闭语言菜单；<details> 本身在没有 JS 时也能工作。
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details[data-lang-select][open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  });
+</script><main id="main"><article class="iree" data-astro-cid-fehptgeu><div class="container" data-astro-cid-fehptgeu><nav class="crumbs" aria-label="Breadcrumbs" data-astro-cid-fehptgeu><a href="/passatlas/en/" data-astro-cid-fehptgeu>PassAtlas</a><span aria-hidden="true" data-astro-cid-fehptgeu>/</span><a href="/passatlas/en/iree/" data-astro-cid-fehptgeu>IREE</a><span aria-hidden="true" data-astro-cid-fehptgeu>/</span><span aria-current="page" data-astro-cid-fehptgeu>IREE Flow Dialect</span></nav><header class="iree__head" data-astro-cid-fehptgeu><p class="eyebrow" data-astro-cid-fehptgeu>IREE · 02</p><h1 class="iree__title" data-astro-cid-fehptgeu>IREE Flow Dialect</h1><p class="iree__sub" data-astro-cid-fehptgeu>Data flow, partitioning, and executables</p><p class="lead iree__summary" data-astro-cid-fehptgeu>Flow splits a tensor program into host data flow and device compute. It forms dispatch regions, outlines them into executables, and leaves only flow.dispatch calls on the host.</p></header><div class="prose iree__body" data-astro-cid-fehptgeu><h2 id="what-problem-does-it-solve">What problem does it solve</h2>
+<p>When a tensor program enters IREE it must eventually be split in two: host-side data flow and control flow, and dense compute that can be compiled and launched on a device. The Flow dialect is the boundary layer between them.</p>
+<p>It works on value-semantic tensors and SSA use-def. It groups “compatible” ops into a <strong>dispatch region</strong>, outlines that region into an <strong>executable</strong>, and leaves only calls to the executable on the host. Compatible means the ops have similar workload shapes and can be scheduled with the same SPMD model.</p>
+<p>One common misconception: <strong>IREE has no separate <code>dispatch</code> dialect</strong>. All dispatch-related ops live in the <code>flow</code> namespace (<code>flow.dispatch.*</code>), the dispatch I/O placeholder type lives in <code>iree_tensor_ext</code>, and codegen configuration lives in <code>iree_codegen</code>. <code>DispatchCreation</code> is a pipeline phase and source directory, not a dialect. The <code>Dialect/</code> folder has no <code>Dispatch</code> entry in 2019, 2020, 2021, or 2026.</p>
+<h2 id="where-it-sits-in-the-pipeline">Where it sits in the pipeline</h2>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>Input → ABI → Preprocessing → GlobalOptimization</span></span>
+<span class="line"><span>      → DispatchCreation → Flow → Stream → HAL → VM</span></span></code></pre>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Main work</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DispatchCreation</td>
+<td>Fusion and dispatch region formation</td>
+<td><code>flow.dispatch.region</code> → <code>flow.dispatch.workgroups</code></td>
+</tr>
+<tr>
+<td>Flow</td>
+<td>Outline, IPO, constant outlining, dedup</td>
+<td><code>flow.executable</code> + <code>flow.executable.export</code> + host-side <code>flow.dispatch</code></td>
+</tr>
+<tr>
+<td>Stream</td>
+<td>Async scheduling, lifetimes, resources</td>
+<td><code>!stream.resource&lt;lifetime&gt;</code> + <code>!stream.timepoint</code></td>
+</tr>
+<tr>
+<td>HAL</td>
+<td>Devices, buffers, command buffers</td>
+<td><code>hal.*</code></td>
+</tr>
+</tbody>
+</table>
+<p>Note: the <strong>Flow phase does not do fusion</strong>. Fusion and region formation moved to DispatchCreation; Flow starts at outlining.</p>
+<h2 id="types-and-attributes">Types and attributes</h2>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Owner</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tensor</code> / <code>index</code></td>
+<td>builtin</td>
+<td>Host-side data and dynamic dimensions</td>
+</tr>
+<tr>
+<td><code>!flow.channel</code></td>
+<td>Flow</td>
+<td>One participant in a collective</td>
+</tr>
+<tr>
+<td><code>#flow.parameter.named&lt;...&gt;</code></td>
+<td>Flow</td>
+<td>Named parameter from an external parameter archive</td>
+</tr>
+<tr>
+<td><code>!iree_tensor_ext.dispatch.tensor&lt;...&gt;</code></td>
+<td>TensorExt</td>
+<td>I/O placeholder inside a dispatch body</td>
+</tr>
+<tr>
+<td><code>#iree_codegen.translation_info&lt;...&gt;</code></td>
+<td>IREECodegen</td>
+<td>Drives dispatch entry-point lowering</td>
+</tr>
+<tr>
+<td><code>#iree_codegen.lowering_config&lt;...&gt;</code></td>
+<td>IREECodegen</td>
+<td>Drives tiling of one op inside a dispatch region</td>
+</tr>
+</tbody>
+</table>
+<p>Flow no longer defines the dispatch tensor type: <code>addTypes&lt;DispatchTensorType&gt;()</code> is commented out in <code>FlowTypes.cpp</code>; the old type moved to TensorExt.</p>
+<h2 id="op-families">Op families</h2>
+<p><code>FlowOps.td</code> currently defines 41 ops. They fall into five groups.</p>
+<p><strong>Partitioning and dispatch</strong></p>
+<table>
+<thead>
+<tr>
+<th>Op</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>flow.dispatch.region</code></td>
+<td>Lightweight fusion group with implicit capture</td>
+</tr>
+<tr>
+<td><code>flow.dispatch.workgroups</code></td>
+<td>3D-grid device dispatch with body and count region</td>
+</tr>
+<tr>
+<td><code>flow.dispatch.workgroup.id</code> / <code>count</code> / <code>size</code></td>
+<td>Query the current workgroup index, total, and size</td>
+</tr>
+<tr>
+<td><code>flow.dispatch.tie_shape</code></td>
+<td>Tie runtime dynamic dimensions to dispatch I/O</td>
+</tr>
+<tr>
+<td><code>flow.return</code></td>
+<td>Return results from a <code>dispatch.region</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Executables and host calls</strong></p>
+<table>
+<thead>
+<tr>
+<th>Op</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>flow.executable</code></td>
+<td>Symbol table plus inner <code>builtin.module</code> holding kernel code</td>
+</tr>
+<tr>
+<td><code>flow.executable.export</code></td>
+<td>External entry point, optionally with a workgroup count region</td>
+</tr>
+<tr>
+<td><code>flow.dispatch</code></td>
+<td>Host-side call site after outlining</td>
+</tr>
+<tr>
+<td><code>flow.func</code> / <code>flow.call</code></td>
+<td>Streamable external host function declaration and call</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Host-side tensor ops</strong></p>
+<p><code>flow.tensor.constant</code>, <code>dynamic_constant</code>, <code>tie_shape</code>, <code>reshape</code>, <code>bitcast</code>, <code>load</code> / <code>store</code> (single element), <code>alloca</code>, <code>empty</code>, <code>splat</code>, <code>clone</code>, <code>encode</code>, <code>barrier</code>, <code>transfer</code>, <code>slice</code>, <code>update</code>, <code>trace</code>.</p>
+<p><strong>Parameters and collectives</strong></p>
+<p><code>flow.parameter.load</code> / <code>write</code>; <code>flow.channel.default</code> / <code>split</code> / <code>rank</code> / <code>count</code>; <code>flow.collective.all_gather</code> / <code>all_reduce</code> / <code>all_to_all</code> / <code>reduce_scatter</code> / <code>send_recv</code>.</p>
+<h2 id="the-four-core-ops">The four core ops</h2>
+<h3 id="flowdispatchregion">flow.dispatch.region</h3>
+<p>A fusion-group container. Its body can implicitly capture outer values and may contain control flow. The second region is <code>workgroup_count</code>: it takes the workload and returns the XYZ counts.</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%c1 = arith.constant 1 : index</span></span>
+<span class="line"><span>%0 = flow.dispatch.region[%arg0, %arg1] -&gt; (tensor&lt;?x?xf32&gt;{%arg0, %arg1}) {</span></span>
+<span class="line"><span>  %1 = tensor.empty(%arg0, %arg1) : tensor&lt;?x?xf32&gt;</span></span>
+<span class="line"><span>  flow.return %1 : tensor&lt;?x?xf32&gt;</span></span>
+<span class="line"><span>} count(%arg2 : index, %arg3 : index) -&gt; (index, index, index) {</span></span>
+<span class="line"><span>  flow.return %arg2, %arg3, %c1 : index, index, index</span></span>
+<span class="line"><span>}</span></span></code></pre>
+<h3 id="flowdispatchworkgroups">flow.dispatch.workgroups</h3>
+<p>The device-side grid dispatch. <code>[...]</code> is the workload, <code>(...)</code> are host-side arguments, the type signature describes external value semantics, and the body arguments are <code>!iree_tensor_ext.dispatch.tensor</code> placeholders.</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%0 = flow.dispatch.workgroups[%x, %y](%arg0)</span></span>
+<span class="line"><span>    : (tensor&lt;8x4xf32&gt;) -&gt; tensor&lt;4x8xf32&gt; = (</span></span>
+<span class="line"><span>      %arg: !iree_tensor_ext.dispatch.tensor&lt;readonly:tensor&lt;8x4xf32&gt;&gt;,</span></span>
+<span class="line"><span>      %ret: !iree_tensor_ext.dispatch.tensor&lt;writeonly:tensor&lt;4x8xf32&gt;&gt;</span></span>
+<span class="line"><span>    ) {</span></span>
+<span class="line"><span>  %v = iree_tensor_ext.dispatch.tensor.load %arg, offsets=[0, 0], sizes=[8, 4], strides=[1, 1]</span></span>
+<span class="line"><span>      : !iree_tensor_ext.dispatch.tensor&lt;readonly:tensor&lt;8x4xf32&gt;&gt; -&gt; tensor&lt;8x4xf32&gt;</span></span>
+<span class="line"><span>  iree_tensor_ext.dispatch.tensor.store %v, %ret, offsets=[0, 0], sizes=[4, 8], strides=[1, 1]</span></span>
+<span class="line"><span>      : tensor&lt;4x8xf32&gt; -&gt; !iree_tensor_ext.dispatch.tensor&lt;writeonly:tensor&lt;4x8xf32&gt;&gt;</span></span>
+<span class="line"><span>  flow.return</span></span>
+<span class="line"><span>}</span></span></code></pre>
+<h3 id="flowexecutable-and-flowexecutableexport">flow.executable and flow.executable.export</h3>
+<p>After outlining, kernel code moves into the executable’s inner module. The export is the external alias and maps the workload to a workgroup count.</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>flow.executable @ex0 {</span></span>
+<span class="line"><span>  flow.executable.export @dispatch_fn</span></span>
+<span class="line"><span>  builtin.module {</span></span>
+<span class="line"><span>    util.func public @dispatch_fn(%cst : index, %arg0 : tensor&lt;4xf32&gt;) -&gt; tensor&lt;4xf32&gt; {</span></span>
+<span class="line"><span>      util.return %arg0 : tensor&lt;4xf32&gt;</span></span>
+<span class="line"><span>    }</span></span>
+<span class="line"><span>  }</span></span>
+<span class="line"><span>}</span></span></code></pre>
+<h3 id="flowdispatch">flow.dispatch</h3>
+<p>The host-side call site. It only says which export to call with which workload and arguments; it has no body.</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%0 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0)</span></span>
+<span class="line"><span>    : (index, tensor&lt;4xf32&gt;) -&gt; tensor&lt;4xf32&gt;</span></span></code></pre>
+<p>With a tied result, the type signature uses the argument’s SSA value:</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>%0, %1 = flow.dispatch @ex0::@dispatch_fn[%cst](%cst, %arg0, %arg1)</span></span>
+<span class="line"><span>    : (index, tensor&lt;4xf32&gt;, tensor&lt;8xf32&gt;) -&gt; (%arg0, %arg1)</span></span></code></pre>
+<p>For a layer-by-layer walkthrough with real IR, see <a href="/passatlas/en/iree/dispatch-mechanism/">IREE Dispatch</a>.</p>
+<h2 id="abi-rules">ABI rules</h2>
+<ol>
+<li><strong>Body argument count</strong> = arguments + untied results.</li>
+<li><strong>A tied result</strong> reuses the corresponding argument’s block argument; semantically it is an in-place buffer reuse.</li>
+<li><strong>Dynamic dimensions</strong> travel explicitly as <code>argument_dims</code> / <code>result_dims</code>, printed as <code>tensor&lt;?x?xf32&gt;{%d0, %d1}</code>.</li>
+<li><strong>The workload</strong> currently defaults to every <code>index</code>-typed operand. It is only used to compute the count, not passed as body data.</li>
+<li><strong>Workgroup id/count/size must stay symbolic</strong>; the same dispatch may be specialized for multiple targets.</li>
+<li><strong>Workgroups is <code>IsolatedFromAbove</code></strong>, so unlike <code>dispatch.region</code> it cannot implicitly capture outer values.</li>
+</ol>
+<h2 id="hooking-into-weight-constant-separation">Hooking into weight-constant separation</h2>
+<p>If you care about compile-time separation of weight constants, Flow has two relevant points:</p>
+<ul>
+<li><code>OutlineConstantsPass</code> runs inside Flow’s fixed-point IPO and lifts <code>flow.tensor.constant</code> into module-level <code>util.global</code>. This is the “IR constant → global resource” boundary and the natural place to hook module splitting or external constant-file export.</li>
+<li><code>flow.parameter.load</code> / <code>write</code> provide the parameter-archive path, another channel for externalising weights.</li>
+</ul>
+<p>After entering Stream, constants become <code>!stream.resource&lt;constant&gt;</code>; actual allocation and binding happen in HAL. For async execution and lifetime details, see <a href="/passatlas/en/iree/stream-dialect/">IREE Stream</a>.</p>
+<h2 id="run-it-yourself">Run it yourself</h2>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#6F6759;font-style:italic"># Stop after dispatch formation</span></span>
+<span class="line"><span style="color:#AD1036">iree-compile</span><span style="color:#2C313B"> --compile-to=dispatch-creation</span><span style="color:#2C313B"> model.mlir</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6F6759;font-style:italic"># Stop after Flow outlining</span></span>
+<span class="line"><span style="color:#AD1036">iree-compile</span><span style="color:#2C313B"> --compile-to=flow</span><span style="color:#2C313B"> model.mlir</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6F6759;font-style:italic"># Run only the Flow transformation pipeline</span></span>
+<span class="line"><span style="color:#AD1036">iree-opt</span><span style="color:#2C313B"> --iree-flow-transformation-pipeline</span><span style="color:#2C313B"> input.mlir</span></span></code></pre>
+<p>Source entry points:</p>
+<pre class="astro-code passatlas-paper" style="background-color:#fffdf8;color:#2c313b;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word" tabindex="0" data-language="text"><code><span class="line"><span>compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Flow/Transforms/Passes.cpp</span></span>
+<span class="line"><span>compiler/src/iree/compiler/Dialect/Flow/Transforms/OutlineDispatchRegions.cpp</span></span></code></pre></div><p class="iree__source" data-astro-cid-fehptgeu>In the IREE source:<a href="https://github.com/iree-org/iree/blob/main/compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td" target="_blank" rel="noopener noreferrer" data-astro-cid-fehptgeu><code data-astro-cid-fehptgeu>compiler/src/iree/compiler/Dialect/Flow/IR/FlowOps.td</code> ↗</a></p><nav class="others" aria-labelledby="others-title" data-astro-cid-fehptgeu><h2 id="others-title" data-astro-cid-fehptgeu>Other IREE pages</h2><ul class="others__list" data-astro-cid-fehptgeu><li data-astro-cid-fehptgeu><a href="/passatlas/en/iree/memory-planning/" data-astro-cid-fehptgeu><span class="others__name" data-astro-cid-fehptgeu>IREE Memory Planning</span><span class="others__sub" data-astro-cid-fehptgeu>Tensor offsets and the ringbuffer</span><span aria-hidden="true" data-astro-cid-fehptgeu>→</span></a></li><li data-astro-cid-fehptgeu><a href="/passatlas/en/iree/dispatch-mechanism/" data-astro-cid-fehptgeu><span class="others__name" data-astro-cid-fehptgeu>IREE Dispatch</span><span class="others__sub" data-astro-cid-fehptgeu>From fusion groups to kernel launches</span><span aria-hidden="true" data-astro-cid-fehptgeu>→</span></a></li><li data-astro-cid-fehptgeu><a href="/passatlas/en/iree/stream-dialect/" data-astro-cid-fehptgeu><span class="others__name" data-astro-cid-fehptgeu>IREE Stream</span><span class="others__sub" data-astro-cid-fehptgeu>Async execution and resource lifetimes</span><span aria-hidden="true" data-astro-cid-fehptgeu>→</span></a></li></ul></nav><nav class="pager" aria-label="Previous / next page" data-astro-cid-fehptgeu><a class="pager__item" href="/passatlas/en/iree/memory-planning/" data-astro-cid-fehptgeu><span class="pager__dir" data-astro-cid-fehptgeu>← Previous</span><span class="pager__name" data-astro-cid-fehptgeu>IREE Memory Planning</span></a><a class="pager__item pager__item--next" href="/passatlas/en/iree/dispatch-mechanism/" data-astro-cid-fehptgeu><span class="pager__dir" data-astro-cid-fehptgeu>Next →</span><span class="pager__name" data-astro-cid-fehptgeu>IREE Dispatch</span></a></nav><p class="iree__edit" data-astro-cid-fehptgeu><a href="https://github.com/whiteice1024/passatlas/blob/main/src/content/iree/en/flow-dialect.mdx" target="_blank" rel="noopener noreferrer" data-astro-cid-fehptgeu>Found a mistake? Edit this page on GitHub ↗</a></p></div></article></main><footer class="foot" data-astro-cid-nns7i3if><div class="container foot__grid" data-astro-cid-nns7i3if><div class="foot__brand" data-astro-cid-nns7i3if><p class="foot__name" data-astro-cid-nns7i3if>PassAtlas</p></div><nav class="foot__links" aria-label="Footer navigation" data-astro-cid-nns7i3if><a href="/passatlas/en/passes/" data-astro-cid-nns7i3if>Pass index</a><a href="/passatlas/en/ir/" data-astro-cid-nns7i3if>CFG lab</a><a href="/passatlas/en/about/" data-astro-cid-nns7i3if>About this site</a><a href="https://llvm.org/docs/Passes.html" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM pass documentation<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a><a href="https://github.com/llvm/llvm-project/tree/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5" target="_blank" rel="noopener noreferrer" data-astro-cid-nns7i3if>LLVM source<span aria-hidden="true" data-astro-cid-nns7i3if> ↗</span></a></nav><dl class="foot__meta" data-astro-cid-nns7i3if><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>Target version</dt><dd data-astro-cid-nns7i3if>LLVM 23.1.4</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>License</dt><dd data-astro-cid-nns7i3if>MIT</dd></div><div data-astro-cid-nns7i3if><dt data-astro-cid-nns7i3if>Built with</dt><dd data-astro-cid-nns7i3if>Astro · GitHub Pages</dd></div></dl></div><div class="container foot__bottom" data-astro-cid-nns7i3if><span data-astro-cid-nns7i3if>© 2026 PassAtlas</span><span data-astro-cid-nns7i3if>For everyone who wants to know why the IR changed.</span></div></footer></body></html>

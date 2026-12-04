@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://whiteice1024.github.io/passatlas/sitemap-index.xml
