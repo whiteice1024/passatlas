@@ -1,0 +1,99 @@
+---
+title: scf
+subtitle: Structured control flow
+summary: scf keeps "this is a loop" and "this is a branch" as facts in regions instead of flattening them into basic blocks. Loop-carried values become iter_args; parallel loops become forall with a mapping.
+status: ready
+order: 6
+cover: covers/mlir-scf.svg
+source: mlir/lib/Dialect/SCF/IR/SCFOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## What problem does it solve
+
+Once control flow is flattened into `cf.br` and basic blocks, every fact about "this is a loop" is gone. Unrolling, software pipelining, parallelisation and GPU mapping all have to recognise it again — and how well they recognise it depends on how it was flattened in the first place.
+
+scf simply refuses to flatten. Loops and branches are first-class ops, bodies are regions, and loop-carried values are written as `iter_args`. Analyses read the structure directly instead of rebuilding it.
+
+## Three loop shapes
+
+**`scf.for`** — a bounded loop with carried values in `iter_args`:
+
+```mlir
+%sum = scf.for %i = %c0 to %n step %c1 iter_args(%acc = %init) -> (f32) {
+  %v = memref.load %A[%i] : memref<?xf32>
+  %next = arith.addf %acc, %v : f32
+  scf.yield %next : f32
+}
+```
+
+`%acc` is the loop-carried SSA value: `%init` entering, `scf.yield` feeding it back each iteration. A loop without `iter_args` can only communicate through memory — this is what SSA form looks like on loops.
+
+**`scf.while`** — test first, body second, two regions:
+
+```mlir
+%res = scf.while (%arg = %init) : (i32) -> i32 {
+  %cond = arith.cmpi slt, %arg, %limit : i32
+  scf.condition(%cond) %arg : i32
+} do {
+^bb0(%arg2: i32):
+  %next = arith.addi %arg2, %c1 : i32
+  scf.yield %next : i32
+}
+```
+
+**`scf.forall`** — a parallel loop with `mapping` and `shared_outs`:
+
+```mlir
+%result = scf.forall (%i) in (%n) shared_outs(%o = %out) -> tensor<100xf32> {
+  %tile = tensor.extract_slice %in[%i][1][1] : tensor<100xf32> to tensor<1xf32>
+  scf.forall.in_parallel {
+    tensor.parallel_insert_slice %tile into %o[%i][1][1]
+      : tensor<1xf32> into tensor<100xf32>
+  }
+}
+```
+
+The `in_parallel` block may only say how each iteration's result merges back into `shared_outs`. That merge is the **proof** of parallelism: it must be associative for the runtime to reorder iterations safely.
+
+## forall and hardware mapping
+
+`scf.forall` can carry a `mapping` attribute that binds dimensions to execution units:
+
+```mlir
+%r = scf.forall (%bx, %by) in (128, 64) {
+  // each (bx, by) is one block
+} {mapping = [#gpu.block<x>, #gpu.block<y>]}
+```
+
+This is the only coupling point between tiling and the GPU: `transform.structured.tile_using_forall` from <I18nLink href="/mlir/linalg/">linalg</I18nLink> produces a `scf.forall` with a mapping, and `-convert-scf-to-openmp` or the GPU conversions turn it into real parallel structure.
+
+## Costs and pitfalls
+
+- **Structure is a constraint.** One region, one entry, one exit; `scf.yield` types must match the op's result types exactly. An early `return` forces you into `scf.while`.
+- **`-convert-scf-to-cf` is irreversible.** Once flattened, every pass that needs to recognise a loop must have run before it.
+- **`iter_args` ordering is fragile.** With several carried values, the order of yields, region arguments and results must correspond one-to-one; the verifier only complains when the types stop lining up.
+- **`forall` does not mean "runs in parallel".** It declares parallel semantics; the actual thread/block split is the backend's job.
+
+## Where it sits
+
+```text
+linalg / affine
+  → scf (for, forall)
+  → vector (some paths)
+  → cf → LLVM
+```
+
+It sits below <I18nLink href="/mlir/affine/">affine</I18nLink> and above `cf`: `-lower-affine` produces `scf` + `arith`, while `-lift-cf-to-scf` recognises structure in a CFG and lifts it back.
+
+## Run it yourself
+
+```bash
+# flatten to CFG and see what structure turns into
+mlir-opt in.mlir --convert-scf-to-cf
+
+# turn forall into parallel loops (for the backend to consume)
+mlir-opt in.mlir --scf-forall-to-parallel
+```

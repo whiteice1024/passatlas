@@ -1,0 +1,97 @@
+---
+title: linalg
+subtitle: 张量计算的方言
+summary: linalg 把「算什么」和「怎么遍历」拆成两块：索引用 affine map 声明，遍历用 parallel / reduction 标注。tiling、fusion、向量化都靠这两样，而不是从循环里反推。
+status: ready
+order: 2
+cover: covers/mlir-linalg.svg
+source: mlir/lib/Dialect/Linalg/IR/LinalgOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## 它解决什么问题
+
+如果计算直接写成三重循环，优化器看到的只是「一堆 load、mul、add 和索引算术」。tiling、fusion、向量化当然也能做，但每一步都要先反推出「这其实是个矩阵乘」。
+
+linalg 把这个反推省掉：op 自己声明每个操作数相对循环维度的索引关系，以及每个循环维度是并行还是归约。于是 tiling 只需要切索引空间，fusion 只需要比较 producer 和 consumer 的映射。
+
+## 三个东西：索引映射、迭代类型、payload
+
+`linalg.generic` 的全部语义就三块：
+
+| 组成 | 作用 | 例子 |
+| --- | --- | --- |
+| `indexing_maps` | 每个 operand 的元素怎么由循环变量算出 | `affine_map<(i, j, k) -> (i, k)>` |
+| `iterator_types` | 每个循环维是 `parallel`、`reduction` 还是 `window` | `["parallel", "parallel", "reduction"]` |
+| payload region | 拿到标量、算标量、`linalg.yield` 回去 | `%s = arith.mulf %a, %b` |
+
+命名 op（`linalg.matmul`、`linalg.conv_2d_nhwc_hwcf`）就是这三块的一组合法实例；`-linalg-generalize-named-ops` 把它展开成等价的 `generic`。
+
+## 一段真实的 generic
+
+```mlir
+#map = affine_map<(d0) -> (d0)>
+
+func.func @add(%a: tensor<8xf32>, %b: tensor<8xf32>, %init: tensor<8xf32>) -> tensor<8xf32> {
+  %0 = linalg.generic {
+      indexing_maps = [#map, #map, #map],
+      iterator_types = ["parallel"]}
+    ins(%a, %b : tensor<8xf32>, tensor<8xf32>)
+    outs(%init : tensor<8xf32>) {
+  ^bb0(%x: f32, %y: f32, %o: f32):
+    %s = arith.addf %x, %y : f32
+    linalg.yield %s : f32
+  } -> tensor<8xf32>
+  return %0 : tensor<8xf32>
+}
+```
+
+`outs` 不只是「输出参数」：它就是 DPS 里的目的地，bufferize 之后会变成那块 buffer（见 <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink>）。linalg 能就地化，前提是目的地以一个 SSA 值的形式传了进来。
+
+## tiling 与 fusion 靠什么
+
+tiling 做的是把迭代空间切成块，每块变成一次对子张量的计算：
+
+```text
+tile:   for i in 0..N  →  for i0 in 0..N step T，块内 for i1 in 0..T
+tensor: extract_slice 取块 → 计算 → insert_slice 写回
+```
+
+因为映射是显式的，切完之后每个操作数的子张量形状可以**算出来**，不是猜。fusion 同理：producer 的某个 slice 只被 consumer 的一个 slice 用，就直接内联进来，不需要跨函数分析。
+
+这两件事现在由 `TilingInterface` + transform op 驱动：
+
+```mlir
+%0 = transform.structured.tile_using_forall %matmul
+     tile_sizes [64, 64] : (!transform.any_op) -> (!transform.any_op)
+```
+
+## 代价与坑
+
+- **映射推不出来就得手写。** 卷积、pooling 的 map 写错时 verifier 未必拦得住，但 tiling 会算出错误的子张量形状。
+- **fusion 不是越多越好。** 把 reduce 融进 elementwise 会破坏并行性；两个大 tile 融在一起会让寄存器压力爆掉。
+- **命名 op 会组合爆炸。** matmul 的每种转置/布局组合都是独立 op，先 `-linalg-generalize-named-ops` 才好统一处理。
+- **tensor 语义有成本。** bufferize 之前全靠 `insert_slice` 链维持值语义，链太长会让分析变慢。
+
+## 在管线里的位置
+
+```text
+linalg（tensor）
+  → tiling / fusion / vectorize（transform）
+  → bufferize
+  → linalg（memref）→ loops
+```
+
+`-convert-linalg-to-loops` 把它降到 `scf.for`；`-convert-linalg-to-affine-loops` 降到 <I18nLink href="/mlir/affine/">affine</I18nLink>。tensor 域能做的变换要在它之前做完，之后就得面对 <I18nLink href="/mlir/memref/">memref</I18nLink> 的布局问题。
+
+## 自己跑一遍
+
+```bash
+# 把命名 op 展开成 generic，看索引映射到底长什么样
+mlir-opt model.mlir --linalg-generalize-named-ops
+
+# 降到循环，看 tiling 之后的结构
+mlir-opt model.mlir --convert-linalg-to-loops
+```

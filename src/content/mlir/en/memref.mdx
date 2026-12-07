@@ -1,0 +1,87 @@
+---
+title: memref
+subtitle: The view algebra over memory
+summary: A memref describes a buffer as (base, offset, sizes, strides). subview, expand_shape and reinterpret_cast are zero-cost reinterpretations — and the price of a changed layout is half the vectorization opportunities.
+status: ready
+order: 4
+cover: covers/mlir-memref.svg
+source: mlir/lib/Dialect/MemRef/IR/MemRefOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## What problem does it solve
+
+A tensor is a value: it has no address, and "two shapes over the same bytes" is not representable. Real hardware has one block of memory and a set of addresses; kernels need to cut a big buffer into tiles, view a 2D region as 4D, and reinterpret a run of bytes as another element type.
+
+memref is that description: **a buffer plus a layout**. The layout maps logical indices to physical addresses, so all slicing, reshaping and retyping become rewrites of the layout rather than data movement.
+
+## What a memref actually is
+
+A ranked memref is a four-tuple:
+
+```text
+(base pointer, offset, sizes[], strides[])
+```
+
+The type spells it out:
+
+```mlir
+memref<16x8xf32, strided<[8, 1], offset: 0>>     // contiguous 2D
+memref<4x8xf32, strided<[8, 1], offset: ?>>      // 2D view with a dynamic offset
+memref<?x?xf32, strided<[?, 1], offset: ?>>      // dynamic shape, dynamic stride
+memref<1024xi8, 3>                               // memory space 3
+```
+
+With an identity layout the strides and offset are implicit; as soon as the layout is not identity they must be written — which is exactly why the result type of `memref.subview` always carries a `strided<...>`.
+
+## View ops: none of them move data
+
+| Op | What it does | Effect on the type |
+| --- | --- | --- |
+| `memref.subview` | take a rectangular sub-view | gains an offset, strided layout |
+| `memref.view` | reinterpret bytes as another type | replaces the element type |
+| `memref.reinterpret_cast` | set offset/sizes/strides by hand | arbitrary layout |
+| `memref.expand_shape` / `collapse_shape` | split / merge dimensions | rank changes, layout follows |
+| `memref.cast` | relax the type (static → dynamic) | relaxes only, never redirects |
+
+```mlir
+%tile = memref.subview %A[%i, %j] [4, 8] [1, 1]
+    : memref<16x8xf32> to memref<4x8xf32, strided<[8, 1], offset: ?>>
+```
+
+Not a single memory access: it computes a new base and offset.
+
+## Why layout is worth money
+
+Layout decides whether vectorization is possible: a unit-stride innermost dimension can be read as one contiguous `vector.transfer_read`; a stride-2 view has to degrade to a gather or to scalars.
+
+Conversely, layout is the only way to change performance without moving data: describe a subview of a big buffer as transposed and the kernel no longer needs an explicit transpose — at the cost of more expensive address arithmetic on every access.
+
+One pass matters for analysis: `-expand-strided-metadata` turns a `subview` into `extract_strided_metadata` plus a set of `arith` operations, so "where does this tile's base actually point" becomes an explicit SSA value. Planners computing addresses and certificates proving offsets both depend on it.
+
+## Costs and pitfalls
+
+- **A non-identity layout is contagious.** The strided type of one subview propagates until something like `-normalize-memrefs` or a `cast` converges it.
+- **Aliasing is implicit.** A memref has no SSA notion of unique ownership; two subviews may overlap. Alias analysis in <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink> exists to recover that.
+- **Address arithmetic eats optimisation.** Deep subview chains turn `memref.dim` and offsets into long expressions, and downstream passes can no longer prove contiguity.
+- **Dynamic strides block vectorization.** Not impossible, but the only legal lowering is scalar or gather.
+
+## Where it sits
+
+```text
+tensor → bufferize → memref → vector / scf → LLVM
+```
+
+memref is what bufferization produces (<I18nLink href="/mlir/bufferize/">Bufferization</I18nLink>) and what `-finalize-memref-to-llvm` consumes, turning it into raw pointers and integer arithmetic. In between sit <I18nLink href="/mlir/vector/">vector</I18nLink> transfer ops and <I18nLink href="/mlir/scf/">scf</I18nLink> loops.
+
+## Run it yourself
+
+```bash
+# turn subview / dim into explicit metadata and arithmetic
+mlir-opt in.mlir --expand-strided-metadata
+
+# converge layouts, then lower to LLVM
+mlir-opt in.mlir --normalize-memrefs --finalize-memref-to-llvm
+```

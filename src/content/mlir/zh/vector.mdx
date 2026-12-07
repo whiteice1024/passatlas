@@ -1,0 +1,90 @@
+---
+title: vector
+subtitle: 寄存器级的抽象
+summary: vector 是值类型：vector<4xf32> 就是一个 SSA 值。内存进出只有 transfer_read / transfer_write 两个口子，契约、掩码、广播、shuffle 都在这一层表达。
+status: ready
+order: 7
+cover: covers/mlir-vector.svg
+source: mlir/lib/Dialect/Vector/IR/VectorOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## 它解决什么问题
+
+SIMD 需要一种「一组标量就是一个值」的抽象：能整体搬、能整体算、能重排。在 LLVM IR 里这层是 `<4 x float>` 加上一堆 intrinsic；在 MLIR 里它是 `vector` 方言——但比 LLVM 的多两样东西：**掩码**和**内存契约**。
+
+## 值是核心，两个 op 是边界
+
+`vector<4xf32>`、`vector<2x4xf32>`、以及可伸缩的 `vector<[4]xf32>` 都是普通 SSA 值，可以当过 block argument、可以 `scf.yield`。
+
+进出内存只有两个口子：
+
+```mlir
+%v = vector.transfer_read %A[%c0, %c0], %f0 {in_bounds = [true, true]}
+     : memref<16x16xf32>, vector<4x8xf32>
+
+vector.transfer_write %v, %B[%c0, %c0] {in_bounds = [true, true]}
+     : vector<4x8xf32>, memref<16x16xf32>
+```
+
+`permutation_map` 允许读的时候顺手转置（`(d0, d1) -> (d1, d0)`）；`in_bounds` 声明「这个切片保证在界内」，有了它才不需要边界检查；`mask` 操作数则明确表达「只处理一部分」。把这三件事合成两个 op，是为了让 lowering 只需处理一种形状的边界。
+
+## 计算 op 表达结构，不是指令
+
+`vector.contract` 描述的是矩阵乘**语义**：
+
+```mlir
+%r = vector.contract {
+    indexing_maps = [#map_a, #map_b, #map_c],
+    iterator_types = ["parallel", "parallel", "reduction"]}
+  %a, %b, %c : vector<4x8xf32>, vector<8x16xf32> into vector<4x16xf32>
+```
+
+降到目标时它可能变成 FMA 链、`vector.outerproduct` 序列，或者目标专属的 MMA intrinsic——但 IR 上它只有这一种写法。同类 op 还有 `vector.multi_reduction`（多维修约）、`vector.broadcast`、`vector.transpose`、`vector.interleave`。
+
+掩码是 region：
+
+```mlir
+vector.mask %mask { vector.transfer_write %v, %A[%c0, %c0]
+    : vector<4x8xf32>, memref<16x16xf32> } : vector<4x8xi1>
+```
+
+`-lower-vector-mask` 会在不支持谓词的目标上把它展开成标量分支。
+
+## lowering 是一段阶梯
+
+```text
+vector（2D）
+  → 拆/降维、展平成 1D
+  → vector.transfer → llvm 的 load/store，或（无法直接 lower 时）scf 循环
+  → LLVM intrinsic
+```
+
+两个入口对应两种命运：`-convert-vector-to-llvm` 直接生成目标指令；`-convert-vector-to-scf` 把 transfer op 变成显式循环，适合「这个形状硬件吃不下」的情况。降不下去时不是报错，而是悄悄多出一堆 `vector.insert/extract`——性能就是这么丢的。
+
+## 代价与坑
+
+- **形状不匹配硬件会退化成标量。** `vector<3x5xf32>` 在任何目标上都不好看，拆成 1D 的代价是额外的 shuffle。
+- **transfer 的 `in_bounds` 说错就是 UB。** 它是一句承诺，不是检查。
+- **掩码不是免费的。** 没有谓词寄存器的目标上，mask 会展开成每条 lane 一个分支。
+- **可伸缩向量看后端。** `vector<[4]xf32>` 只有部分目标真正支持，其余要 fixed-length 化。
+
+## 在管线里的位置
+
+```text
+linalg → transform.structured.vectorize → vector → LLVM
+```
+
+向量化从 <I18nLink href="/mlir/linalg/">linalg</I18nLink> 出发（`transform.structured.vectorize`），产物是 vector 域里的 `transfer_read` + `contract`；再往下走 `-convert-vector-to-llvm`。它依赖 <I18nLink href="/mlir/memref/">memref</I18nLink> 的布局：layout 不是 unit stride 时，向量化要么生成 gather，要么直接放弃。
+
+## 自己跑一遍
+
+```bash
+# 把 transfer op 变成显式循环，看边界检查怎么展开
+mlir-opt in.mlir --convert-vector-to-scf
+
+# 直接降到 LLVM 方言
+mlir-opt in.mlir --convert-vector-to-llvm
+```

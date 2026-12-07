@@ -45,10 +45,12 @@ PassManager 可以嵌套在任意 op 上（module → func → …），所以�
 
 ## 往下一层
 
-这个版块的三页是一条线，读完这页可以顺着走：
+这个版块不是七篇并列的笔记，是一条线：
 
-- <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink> —— 链条中心：tensor 的值语义在那里变成 memref 缓冲区，一次分析决定每个结果是就地复用还是新分配。下降图里它是唯一一处「不改就过不去」的边界：之前的变换在 tensor 上做，之后只能对着 buffer 做。
-- <I18nLink href="/mlir/module-splitting/">Module Splitting</I18nLink> —— 链尾的分叉：`llvm.mlir.global` 里的常量权重被拆成独立编译单元，编译器和设备才吃得下。
+- 计算在 <I18nLink href="/mlir/linalg/">linalg</I18nLink> 上用张量表达，tiling 与 fusion 也发生在那里；
+- <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink> 把值语义换成缓冲区，是这条链上唯一「不改就过不去」的边界：之前的变换在 tensor 上做，之后只能对着 buffer 做；
+- 之后的一切都建立在 <I18nLink href="/mlir/memref/">memref</I18nLink> 的布局上：<I18nLink href="/mlir/affine/">affine</I18nLink> 的依赖分析、<I18nLink href="/mlir/scf/">scf</I18nLink> 的结构化循环、<I18nLink href="/mlir/vector/">vector</I18nLink> 的寄存器级计算；
+- 链尾分叉出去一支：<I18nLink href="/mlir/module-splitting/">Module Splitting</I18nLink> 把常量权重拆成独立编译单元。
 
 ## 自己跑一遍
 

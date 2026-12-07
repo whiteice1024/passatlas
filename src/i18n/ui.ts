@@ -194,11 +194,11 @@ const zh = {
 
   'mlir.metaTitle': 'MLIR 版块',
   'mlir.metaDescription':
-    'MLIR 的多级 IR、方言与 pass 管线，tensor 到 memref 的 bufferization，以及编译期常量分离（Module Splitting）。',
+    'MLIR 的多级 IR 与方言：linalg 的张量计算、bufferization、memref 的布局、affine 的依赖分析、scf 的结构化循环、vector 的寄存器级计算，以及编译期常量分离。',
   'mlir.eyebrow': 'MLIR',
-  'mlir.heading': '多级 IR 与下降链',
+  'mlir.heading': '多级 IR 与方言',
   'mlir.lead':
-    'MLIR 把「在哪一层做优化」变成可选：同一套基础设施上，从 linalg 逐层下降到 LLVM dialect。这一版块的三页走同一条线——结构、tensor 到 memref 的下降，以及权重怎么从代码里拆出去。',
+    'MLIR 把「在哪一层做优化」变成可选：同一套基础设施上，从 linalg 逐层下降到 LLVM dialect。这一版块从总览出发，往下走 linalg、bufferization、memref、affine、scf、vector 六个方言，最后从链尾分叉出常量分离。',
   'mlir.count': '共 {count} 篇',
   'mlir.detail.crumbs': '面包屑',
   'mlir.detail.eyebrow': 'MLIR · {index}',
@@ -575,11 +575,11 @@ const en: Messages = {
 
   'mlir.metaTitle': 'MLIR',
   'mlir.metaDescription':
-    'MLIR multi-level IR, dialects and pass pipelines, tensor-to-memref bufferization, and compile-time constant splitting (module splitting).',
+    'MLIR multi-level IR and dialects: linalg tensor compute, bufferization, memref layouts, affine dependence analysis, scf structured loops, vector register-level compute, and compile-time constant splitting.',
   'mlir.eyebrow': 'MLIR',
-  'mlir.heading': 'Multi-level IR and the lowering chain',
+  'mlir.heading': 'Multi-level IR and dialects',
   'mlir.lead':
-    'MLIR turns “which level should optimise this?” into a choice: one infrastructure, lowered step by step from linalg down to the LLVM dialect. The three pages here form one line — the structure, the tensor-to-memref drop, and how the weights leave the code.',
+    'MLIR turns “which level should optimise this?” into a choice: one infrastructure, lowered step by step from linalg down to the LLVM dialect. Start at the overview, walk down through linalg, bufferization, memref, affine, scf and vector, and leave the chain where the constants are split out.',
   'mlir.count': '{count} pages',
   'mlir.detail.crumbs': 'Breadcrumbs',
   'mlir.detail.eyebrow': 'MLIR · {index}',

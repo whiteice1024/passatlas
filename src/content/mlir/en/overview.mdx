@@ -45,10 +45,12 @@ A PassManager can nest on any op (module → func → …), so module-level anal
 
 ## Down one level
 
-The three pages in this section form one line:
+These are not seven parallel notes; they form one line:
 
-- <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink> — the centre: tensor values become memref buffers there, and a single analysis decides, per result, whether to reuse a buffer in place or allocate. In the lowering chain it is the one boundary you cannot skip: everything before it is written on tensors, everything after it on buffers.
-- <I18nLink href="/mlir/module-splitting/">Module Splitting</I18nLink> — the fork at the end: constant weights inside `llvm.mlir.global` are moved into separate compilation units so compilers and devices can cope.
+- computation is expressed on tensors in <I18nLink href="/mlir/linalg/">linalg</I18nLink>, which is also where tiling and fusion happen;
+- <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink> replaces value semantics with buffers and is the one boundary you cannot skip: everything before it is written on tensors, everything after it on buffers;
+- everything after it works on <I18nLink href="/mlir/memref/">memref</I18nLink> layouts: dependence analysis in <I18nLink href="/mlir/affine/">affine</I18nLink>, structured loops in <I18nLink href="/mlir/scf/">scf</I18nLink>, register-level compute in <I18nLink href="/mlir/vector/">vector</I18nLink>;
+- one branch leaves at the end: <I18nLink href="/mlir/module-splitting/">Module Splitting</I18nLink> moves constant weights into separate compilation units.
 
 ## Run it yourself
 

@@ -1,0 +1,97 @@
+---
+title: linalg
+subtitle: The tensor-compute dialect
+summary: linalg separates what to compute from how to walk it — indexing maps declare the index relation, iterator types declare parallel or reduction. Tiling, fusion and vectorization read those two instead of reverse-engineering loops.
+status: ready
+order: 2
+cover: covers/mlir-linalg.svg
+source: mlir/lib/Dialect/Linalg/IR/LinalgOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## What problem does it solve
+
+Write the computation as three nested loops and the optimiser sees loads, multiplies, adds and index arithmetic. Tiling, fusion and vectorization are still possible, but every step starts by guessing "this is really a matmul".
+
+linalg removes the guessing: an op declares the index relation of each operand to the loop dimensions, and whether each dimension is parallel or a reduction. Tiling then only has to split the index space; fusion only has to compare producer and consumer maps.
+
+## Three things: maps, iterator types, payload
+
+`linalg.generic` is entirely defined by three pieces:
+
+| Piece | What it says | Example |
+| --- | --- | --- |
+| `indexing_maps` | how an operand's element is derived from loop variables | `affine_map<(i, j, k) -> (i, k)>` |
+| `iterator_types` | `parallel`, `reduction` or `window` per dimension | `["parallel", "parallel", "reduction"]` |
+| payload region | take scalars, compute, `linalg.yield` back | `%s = arith.mulf %a, %b` |
+
+Named ops (`linalg.matmul`, `linalg.conv_2d_nhwc_hwcf`) are just legal instances of those three; `-linalg-generalize-named-ops` expands them into the equivalent `generic`.
+
+## A real generic
+
+```mlir
+#map = affine_map<(d0) -> (d0)>
+
+func.func @add(%a: tensor<8xf32>, %b: tensor<8xf32>, %init: tensor<8xf32>) -> tensor<8xf32> {
+  %0 = linalg.generic {
+      indexing_maps = [#map, #map, #map],
+      iterator_types = ["parallel"]}
+    ins(%a, %b : tensor<8xf32>, tensor<8xf32>)
+    outs(%init : tensor<8xf32>) {
+  ^bb0(%x: f32, %y: f32, %o: f32):
+    %s = arith.addf %x, %y : f32
+    linalg.yield %s : f32
+  } -> tensor<8xf32>
+  return %0 : tensor<8xf32>
+}
+```
+
+`outs` is more than an output parameter: it is the destination in destination-passing style, and after bufferization it becomes that buffer (see <I18nLink href="/mlir/bufferize/">Bufferization</I18nLink>). That is precisely why linalg can bufferize in place.
+
+## What tiling and fusion actually use
+
+Tiling splits the iteration space and turns each tile into one computation over sub-tensors:
+
+```text
+tile:   for i in 0..N  →  for i0 in 0..N step T, inner for i1 in 0..T
+tensor: extract_slice the tile → compute → insert_slice the result
+```
+
+Because the maps are explicit, the shape of every operand after tiling can be **computed**, not guessed. Fusion works the same way: if one slice of a producer feeds exactly one slice of the consumer, inline it — no cross-function analysis needed.
+
+Both are driven by `TilingInterface` plus transform ops today:
+
+```mlir
+%0 = transform.structured.tile_using_forall %matmul
+     tile_sizes [64, 64] : (!transform.any_op) -> (!transform.any_op)
+```
+
+## Costs and pitfalls
+
+- **If the map cannot be inferred, write it by hand.** A wrong map for a convolution or pooling op may pass the verifier and still make tiling compute the wrong sub-tensor shape.
+- **More fusion is not better.** Fusing a reduction into elementwise code destroys parallelism; fusing two large tiles blows up register pressure.
+- **Named ops combine explosively.** Every transpose/layout variant of matmul is its own op, so `-linalg-generalize-named-ops` is the usual first step.
+- **Tensor semantics cost something.** Before bufferization, value semantics is carried by a chain of `insert_slice`; a long chain makes analysis slower.
+
+## Where it sits
+
+```text
+linalg (tensor)
+  → tiling / fusion / vectorize (transform)
+  → bufferize
+  → linalg (memref) → loops
+```
+
+`-convert-linalg-to-loops` lowers it to `scf.for`; `-convert-linalg-to-affine-loops` lowers it to <I18nLink href="/mlir/affine/">affine</I18nLink>. Whatever can be done on tensors must be done before this point — afterwards you are dealing with <I18nLink href="/mlir/memref/">memref</I18nLink> layouts.
+
+## Run it yourself
+
+```bash
+# expand named ops: see what the indexing maps really look like
+mlir-opt model.mlir --linalg-generalize-named-ops
+
+# lower to loops: see the structure after tiling
+mlir-opt model.mlir --convert-linalg-to-loops
+```

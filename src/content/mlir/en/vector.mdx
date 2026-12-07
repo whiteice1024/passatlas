@@ -1,0 +1,90 @@
+---
+title: vector
+subtitle: The register-level abstraction
+summary: vector is a value type — vector<4xf32> is just an SSA value. Memory goes in and out through transfer_read and transfer_write only, and contracts, masks, broadcasts and shuffles live at this level.
+status: ready
+order: 7
+cover: covers/mlir-vector.svg
+source: mlir/lib/Dialect/Vector/IR/VectorOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## What problem does it solve
+
+SIMD needs an abstraction where a group of scalars is one value: moved as a unit, computed as a unit, permuted as a unit. In LLVM IR that is `<4 x float>` plus a pile of intrinsics; in MLIR it is the `vector` dialect — with two things LLVM lacks: **masks** and **memory contracts**.
+
+## Values first, two boundary ops
+
+`vector<4xf32>`, `vector<2x4xf32>` and the scalable `vector<[4]xf32>` are ordinary SSA values: they can be block arguments, they can be `scf.yield`ed.
+
+Memory is entered and left through exactly two ops:
+
+```mlir
+%v = vector.transfer_read %A[%c0, %c0], %f0 {in_bounds = [true, true]}
+     : memref<16x16xf32>, vector<4x8xf32>
+
+vector.transfer_write %v, %B[%c0, %c0] {in_bounds = [true, true]}
+     : vector<4x8xf32>, memref<16x16xf32>
+```
+
+`permutation_map` lets the read transpose on the way in (`(d0, d1) -> (d1, d0)`); `in_bounds` promises the slice is in range, which removes the bounds checks; a `mask` operand says only part of it matters. Folding all three into two ops means lowering only has to handle one shape of boundary.
+
+## Compute ops describe structure, not instructions
+
+`vector.contract` describes matrix-multiply **semantics**:
+
+```mlir
+%r = vector.contract {
+    indexing_maps = [#map_a, #map_b, #map_c],
+    iterator_types = ["parallel", "parallel", "reduction"]}
+  %a, %b, %c : vector<4x8xf32>, vector<8x16xf32> into vector<4x16xf32>
+```
+
+Lowered, it may become a chain of FMAs, a sequence of `vector.outerproduct`, or a target MMA intrinsic — but in the IR it has exactly one spelling. Siblings include `vector.multi_reduction`, `vector.broadcast`, `vector.transpose` and `vector.interleave`.
+
+Masks are regions:
+
+```mlir
+vector.mask %mask { vector.transfer_write %v, %A[%c0, %c0]
+    : vector<4x8xf32>, memref<16x16xf32> } : vector<4x8xi1>
+```
+
+`-lower-vector-mask` expands it into scalar branches on targets without predicate registers.
+
+## Lowering is a ladder
+
+```text
+vector (2D)
+  → split / rank-reduce, flatten to 1D
+  → vector.transfer → llvm load/store, or (when it cannot lower directly) scf loops
+  → LLVM intrinsic
+```
+
+Two entry points, two fates: `-convert-vector-to-llvm` emits target instructions directly; `-convert-vector-to-scf` turns transfer ops into explicit loops, which is what you want when the shape does not fit the hardware. When neither works you do not get an error — you get a pile of `vector.insert/extract`, and that is where performance goes.
+
+## Costs and pitfalls
+
+- **A shape the hardware dislikes degrades to scalars.** `vector<3x5xf32>` looks bad everywhere; flattening to 1D costs extra shuffles.
+- **A wrong `in_bounds` is undefined behaviour.** It is a promise, not a check.
+- **Masks are not free.** Without predicate registers, a mask expands into one branch per lane.
+- **Scalable vectors are backend-specific.** `vector<[4]xf32>` is only genuinely supported on some targets; elsewhere it must be made fixed-length.
+
+## Where it sits
+
+```text
+linalg → transform.structured.vectorize → vector → LLVM
+```
+
+Vectorization starts at <I18nLink href="/mlir/linalg/">linalg</I18nLink> (`transform.structured.vectorize`) and lands in the vector dialect as `transfer_read` plus `contract`; lowering continues with `-convert-vector-to-llvm`. It depends on the <I18nLink href="/mlir/memref/">memref</I18nLink> layout: if the layout is not unit stride, vectorization either emits gathers or gives up.
+
+## Run it yourself
+
+```bash
+# turn transfer ops into explicit loops and watch bounds handling expand
+mlir-opt in.mlir --convert-vector-to-scf
+
+# lower straight to the LLVM dialect
+mlir-opt in.mlir --convert-vector-to-llvm
+```

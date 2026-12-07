@@ -3,7 +3,7 @@ title: Bufferization
 subtitle: tensor 到 memref 的一次性下降
 summary: tensor 是值语义、不可变，memref 是可写缓冲区。bufferization 要回答每个 tensor 结果落在哪块 buffer、什么时候不得不复制；one-shot 用一次全局分析替掉从前那一串 partial pass。
 status: ready
-order: 2
+order: 3
 source: mlir/lib/Dialect/Bufferization/Transforms/OneShotAnalysis.cpp
 cover: covers/mlir-bufferize.svg
 updated: 2026-12-04

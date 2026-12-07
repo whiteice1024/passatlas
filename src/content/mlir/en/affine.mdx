@@ -1,0 +1,78 @@
+---
+title: affine
+subtitle: Loops you can prove things about
+summary: affine describes indices and bounds as affine expressions, which makes fusion, tiling and unrolling decidable. The price is a deliberately narrow dialect — once an index is not affine, the whole region drops out.
+status: ready
+order: 5
+cover: covers/mlir-affine.svg
+source: mlir/lib/Dialect/Affine/IR/AffineOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## What problem does it solve
+
+Every loop transformation — fusion, tiling, interchange, unrolling — answers one question: **does this change the meaning?** On general integer loops that is undecidable; on affine constraints it is decidable.
+
+What the affine dialect does is put "the index is an affine function of the loop variables" into the type system, so dependence analysis has something to compute on.
+
+## What affine means
+
+An `affine_map` is a function from integer dimensions to affine expressions:
+
+```mlir
+#map = affine_map<(d0, d1) -> (d0 * 4 + d1)>
+```
+
+The allowed operations are constant multiply, add, floordiv, ceildiv and mod. No multiplication of two dimensions, no data-dependent coefficients — and that restriction is exactly what makes it decidable.
+
+Loops, conditionals and accesses are all built on it:
+
+```mlir
+affine.for %i = 0 to %M step 1 {
+  affine.for %j = 0 to %N step 1 {
+    %0 = affine.load %A[%i, %j] : memref<?x?xf32>
+    %1 = arith.mulf %0, %0 : f32
+    affine.store %1, %B[%i, %j] : memref<?x?xf32>
+  }
+}
+```
+
+The bounds and step of `affine.for` must be affine values, the indices of `affine.load/store` must be affine expressions, and the condition of `affine.if` must be an `IntegerSet`. Fail any one of those and the code has to use `scf` and `memref` instead.
+
+## What dependence analysis buys you
+
+Whether two accesses conflict depends on whether the difference of their indices has an integer solution — Presburger arithmetic. The affine analysis answers "is there a dependence, and what is the distance", which is what makes these passes legal:
+
+- `-affine-loop-fusion` fuses only when the fusion is legal;
+- `-affine-loop-coalescing` interchanges nests only when the dependence direction survives;
+- `-affine-loop-tile` uses the dependence information to choose tile iteration order;
+- `-affine-scalrep` replaces scalars more aggressively because it knows the index relations.
+
+These passes only hold in the affine domain because the dependence facts come from the type, not from guessing.
+
+## Costs and pitfalls
+
+- **Expressiveness is deliberately narrow.** One data-dependent index (say, an `%idx` coming from a load) and the region drops to `scf`, taking every affine analysis with it.
+- **`-lower-affine` is not reversible.** It lowers to `arith` + `scf` and the structural facts are gone, so affine-domain transforms must run before it.
+- **Dynamic bounds weaken the analysis.** With `%M` as a dynamic value, many dependence conclusions collapse into a conservative "may depend".
+- **The boundary with `scf` is easy to confuse.** Both express loops; affine carries constraints, scf does not. The <I18nLink href="/mlir/scf/">scf</I18nLink> page compares them directly.
+
+## Where it sits
+
+```text
+linalg → convert-linalg-to-affine-loops → affine (analyse + transform) → lower-affine → scf / arith
+```
+
+Lowering from <I18nLink href="/mlir/linalg/">linalg</I18nLink> can go through affine (`-convert-linalg-to-affine-loops`) or straight to `scf`. The only reason to choose affine is that you need the dependence analysis.
+
+## Run it yourself
+
+```bash
+# fuse and coalesce; watch the nesting change
+mlir-opt in.mlir --affine-loop-fusion --affine-loop-coalescing
+
+# tile by 32, then lower to scf/arith
+mlir-opt in.mlir --affine-loop-tile="tile-size=32" --lower-affine
+```

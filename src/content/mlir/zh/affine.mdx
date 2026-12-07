@@ -1,0 +1,78 @@
+---
+title: affine
+subtitle: 能证明的循环
+summary: affine 用仿射表达式描述下标和边界，循环融合、分块、展开就有了可判定的前提。代价是表达能力被故意收窄：下标一旦非仿射，就整段掉出这个方言。
+status: ready
+order: 5
+cover: covers/mlir-affine.svg
+source: mlir/lib/Dialect/Affine/IR/AffineOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## 它解决什么问题
+
+循环优化的每一步——融合、分块、交换、展开——都要回答同一个问题：**这么改，语义变不变？** 在一般整数循环上这是不可判定的；在仿射约束上，它是可判定的。
+
+affine 方言做的事情就是：把「下标是循环变量的仿射函数」这件事写进类型系统，让依赖分析有东西可算。
+
+## 仿射是什么意思
+
+一个 `affine_map` 是「整数维 → 仿射表达式」的函数：
+
+```mlir
+#map = affine_map<(d0, d1) -> (d0 * 4 + d1)>
+```
+
+允许的运算只有常数乘、加、取模、整除（`floordiv`/`ceildiv`/`mod`）。不允许乘法、不允许数据相关的系数——正是这些限制让它可判定。
+
+循环、条件、访存都建立在这上面：
+
+```mlir
+affine.for %i = 0 to %M step 1 {
+  affine.for %j = 0 to %N step 1 {
+    %0 = affine.load %A[%i, %j] : memref<?x?xf32>
+    %1 = arith.mulf %0, %0 : f32
+    affine.store %1, %B[%i, %j] : memref<?x?xf32>
+  }
+}
+```
+
+`affine.for` 的下界/上界/步长必须是仿射值，`affine.load/store` 的下标必须是仿射表达式，`affine.if` 的条件必须是一个 `IntegerSet`。任何一项不满足，就只能用 `scf` 和 `memref`。
+
+## 依赖分析给出了什么
+
+两个访存是否冲突，取决于它们的下标差是否存在整数解——这是 Presburger 算术的问题。affine 的依赖分析能回答「有没有依赖」「依赖距离是多少」，于是：
+
+- `-affine-loop-fusion` 只在融合合法时动手；
+- `-affine-loop-coalescing` 交换嵌套顺序，前提是交换不改变依赖方向；
+- `-affine-loop-tile` 切块，依赖信息决定块的遍历顺序；
+- `-affine-scalrep` 把标量替换做得更彻底，因为它知道下标关系。
+
+这些 pass 之所以在 affine 域才成立，是因为依赖信息来自类型，而不是来自猜测。
+
+## 代价与坑
+
+- **表达能力是故意窄的。** 一旦出现数据相关的下标（比如 `%idx` 来自 load），整段就降级成 `scf`，所有仿射分析失效。
+- **`-lower-affine` 是不可逆的。** 它把 affine 降成 `arith` + `scf`，结构信息从此消失，所以仿射域的变换必须在那之前做完。
+- **动态边界会削弱分析。** `to %M` 里的 `%M` 是动态值时，很多依赖结论只能退化成保守的「可能有依赖」。
+- **和 `scf` 的边界容易混。** 两个方言都能表达循环，区别是 affine 带约束、scf 不带；<I18nLink href="/mlir/scf/">scf</I18nLink> 页里对比了这一点。
+
+## 在管线里的位置
+
+```text
+linalg → convert-linalg-to-affine-loops → affine（分析 + 变换）→ lower-affine → scf / arith
+```
+
+从 <I18nLink href="/mlir/linalg/">linalg</I18nLink> 降下来可以走 affine（`-convert-linalg-to-affine-loops`），也可以直接走 `scf`。选 affine 的唯一理由就是：你需要那套依赖分析。
+
+## 自己跑一遍
+
+```bash
+# 融合 + 合并，观察嵌套结构变化
+mlir-opt in.mlir --affine-loop-fusion --affine-loop-coalescing
+
+# 分块 32，再降到 scf/arith
+mlir-opt in.mlir --affine-loop-tile="tile-size=32" --lower-affine
+```

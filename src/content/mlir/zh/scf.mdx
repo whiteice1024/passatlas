@@ -1,0 +1,99 @@
+---
+title: scf
+subtitle: 结构化控制流
+summary: scf 用 region 保留「这是个循环」「这是个分支」的事实，而不是把它们拍平成基本块。循环携带值写成 iter_args，并行循环写成 forall + mapping。
+status: ready
+order: 6
+cover: covers/mlir-scf.svg
+source: mlir/lib/Dialect/SCF/IR/SCFOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## 它解决什么问题
+
+一旦控制流被拍平成 `cf.br` 和基本块，所有「这是个循环」的结构信息就没了。循环展开、软件流水、并行化、GPU 映射都要先把它重新认出来——而认得准不准，取决于它当初是怎么被拍平的。
+
+scf 的选择是：不拍平。循环和分支都是一等 op，body 是 region，循环携带值显式写成 `iter_args`。分析可以直接读结构，不需要先做结构识别。
+
+## 三种循环形态
+
+**`scf.for`** —— 有界循环，携带值走 `iter_args`：
+
+```mlir
+%sum = scf.for %i = %c0 to %n step %c1 iter_args(%acc = %init) -> (f32) {
+  %v = memref.load %A[%i] : memref<?xf32>
+  %next = arith.addf %acc, %v : f32
+  scf.yield %next : f32
+}
+```
+
+`%acc` 就是循环携带的 SSA 值：进入时是 `%init`，每轮由 `scf.yield` 传回。没有 `iter_args` 的循环只能通过内存通信，这就是 SSA 形式在循环上的表达。
+
+**`scf.while`** —— 先判断再执行的循环，条件和 body 分成两个 region：
+
+```mlir
+%res = scf.while (%arg = %init) : (i32) -> i32 {
+  %cond = arith.cmpi slt, %arg, %limit : i32
+  scf.condition(%cond) %arg : i32
+} do {
+^bb0(%arg2: i32):
+  %next = arith.addi %arg2, %c1 : i32
+  scf.yield %next : i32
+}
+```
+
+**`scf.forall`** —— 并行循环，带 `mapping` 和 `shared_outs`：
+
+```mlir
+%result = scf.forall (%i) in (%n) shared_outs(%o = %out) -> tensor<100xf32> {
+  %tile = tensor.extract_slice %in[%i][1][1] : tensor<100xf32> to tensor<1xf32>
+  scf.forall.in_parallel {
+    tensor.parallel_insert_slice %tile into %o[%i][1][1]
+      : tensor<1xf32> into tensor<100xf32>
+  }
+}
+```
+
+`in_parallel` 块里只能写「怎么把各轮结果合并回 `shared_outs`」，这是并行性的**证明**：合并方式必须满足结合律，runtime 才能安全地乱序执行。
+
+## forall 与硬件映射
+
+`scf.forall` 可以带 `mapping` 属性，把循环维绑定到具体的执行单元：
+
+```mlir
+%r = scf.forall (%bx, %by) in (128, 64) {
+  // 每个 (bx, by) 是一个 block
+} {mapping = [#gpu.block<x>, #gpu.block<y>]}
+```
+
+这是 tiling 与 GPU 之间唯一的耦合点：<I18nLink href="/mlir/linalg/">linalg</I18nLink> 的 `transform.structured.tile_using_forall` 直接产出带 mapping 的 `scf.forall`，`-convert-scf-to-openmp` 或 GPU 的 conversion 再把它变成真正的并行结构。
+
+## 代价与坑
+
+- **结构化是有约束的。** 一个 region 单入口、单出口，`scf.yield` 的类型必须和 op 的结果类型严格一致；想中途 `return` 就只能改成 `scf.while`。
+- **`-convert-scf-to-cf` 不可逆。** 拍平之后结构信息全丢，所有需要「认出循环」的 pass 必须在它之前跑完。
+- **`iter_args` 顺序极易错。** 多个携带值时，yield 的顺序、region 参数顺序、结果顺序必须一一对应，多了少了 verifier 都只在类型对不上时才报错。
+- **`forall` 不等于并行执行。** 它只是声明并行语义，真正的线程/block 划分要靠后端 conversion。
+
+## 在管线里的位置
+
+```text
+linalg / affine
+  → scf（for、forall）
+  → vector（部分路径）
+  → cf → LLVM
+```
+
+它站在 <I18nLink href="/mlir/affine/">affine</I18nLink> 之下、`cf` 之上：`-lower-affine` 的产物就是 `scf` + `arith`；`-lift-cf-to-scf` 反过来把 CFG 里的可识别结构抬回来。
+
+## 自己跑一遍
+
+```bash
+# 拍平成 CFG，看结构化信息变成了什么
+mlir-opt in.mlir --convert-scf-to-cf
+
+# 把 forall 换成并行循环（再交给后端）
+mlir-opt in.mlir --scf-forall-to-parallel
+```

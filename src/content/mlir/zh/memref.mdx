@@ -1,0 +1,87 @@
+---
+title: memref
+subtitle: 内存的视图代数
+summary: memref 把一个 buffer 描述成 (base, offset, sizes, strides)：subview、expand_shape、reinterpret_cast 都是零成本重解释。代价是布局一变，能向量化的机会就少一半。
+status: ready
+order: 4
+cover: covers/mlir-memref.svg
+source: mlir/lib/Dialect/MemRef/IR/MemRefOps.cpp
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+
+## 它解决什么问题
+
+tensor 是值：它没有地址，也不允许「同一块数据的不同形状」。但真实硬件只有一块内存和一组地址，kernel 需要把大 buffer 切成 tile、把 2D 看成 4D、把一段连续字节解释成另一种类型。
+
+memref 就是这层描述：**一个 buffer + 一个 layout**。layout 决定「逻辑下标怎么变成物理地址」，于是所有切片、重排、类型重解释都变成对 layout 的改写，而不是搬数据。
+
+## 一个 memref 到底是什么
+
+一个 ranked memref 就是四元组：
+
+```text
+(base pointer, offset, sizes[], strides[])
+```
+
+类型里把这些写清楚：
+
+```mlir
+memref<16x8xf32, strided<[8, 1], offset: 0>>     // 连续 2D
+memref<4x8xf32, strided<[8, 1], offset: ?>>      // 一个动态 offset 的 2D 视图
+memref<?x?xf32, strided<[?, 1], offset: ?>>      // 动态 shape + 动态 stride
+memref<1024xi8, 3>                               // memory space 3
+```
+
+identity layout 时 stride 和 offset 可以省略；一旦不是 identity，就必须显式写出来——这也是为什么 `memref.subview` 的结果类型总带着 `strided<...>`。
+
+## 视图 op：全都不搬数据
+
+| op | 做什么 | 结果类型变化 |
+| --- | --- | --- |
+| `memref.subview` | 取一块矩形子视图 | 变成带 offset 的 strided layout |
+| `memref.view` | 把一段字节重新解释成另一个类型 | 完全换掉 element type |
+| `memref.reinterpret_cast` | 手工指定 offset/sizes/strides | 任意 layout |
+| `memref.expand_shape` / `collapse_shape` | 拆维 / 并维 | rank 变化，layout 跟着推 |
+| `memref.cast` | 类型放宽（静态 → 动态） | 只放宽，不改变指向 |
+
+```mlir
+%tile = memref.subview %A[%i, %j] [4, 8] [1, 1]
+    : memref<16x8xf32> to memref<4x8xf32, strided<[8, 1], offset: ?>>
+```
+
+这行没有一次内存访问：它只是在算新的 base 与 offset。
+
+## 布局为什么值钱
+
+布局决定向量化的可行性：unit stride 的最内层维可以直接 `vector.transfer_read` 成连续向量；一个 stride 为 2 的视图就必须退化成 gather 或标量。
+
+反过来，layout 也是「不搬数据却改变性能」的唯一手段：把一个大 buffer 的 subview 描述成 transposed layout，后续的 kernel 就不需要显式转置——但代价是每次访存的地址计算更贵。
+
+分析上有个关键 pass：`-expand-strided-metadata` 把 `subview` 拆成 `extract_strided_metadata` + 一组 `arith` 运算，让「这个 tile 的 base 到底是哪」变成显式的 SSA 值。规划器要算地址、认证器要证明 offset，都靠这一步。
+
+## 代价与坑
+
+- **非 identity layout 会传染。** 一个 subview 的 strided 类型会一路传下去，直到某处 `-normalize-memrefs` 或 `cast` 把它收敛。
+- **alias 是隐式的。** memref 没有 SSA 那样的「唯一所有权」，两个 subview 可能重叠；bufferization 的 alias 分析（<I18nLink href="/mlir/bufferize/">Bufferization</I18nLink>）就是在补这件事。
+- **地址算术会吃掉优化。** 深层的 subview 链让 `memref.dim` 和 offset 变成一长串算术，下游 pass 很难再证明「这是连续的」。
+- **动态 stride 阻断向量化。** 不是不能跑，而是只能生成标量或 gather 版本。
+
+## 在管线里的位置
+
+```text
+tensor → bufferize → memref → vector / scf → LLVM
+```
+
+memref 是 bufferize 的产物（<I18nLink href="/mlir/bufferize/">Bufferization</I18nLink>），也是 `-finalize-memref-to-llvm` 的输入：那一步把 memref 拆成裸指针加整数运算。中间夹着 <I18nLink href="/mlir/vector/">vector</I18nLink> 的 transfer op 和 <I18nLink href="/mlir/scf/">scf</I18nLink> 的循环。
+
+## 自己跑一遍
+
+```bash
+# 把 subview / dim 拆成显式的 metadata 与算术
+mlir-opt in.mlir --expand-strided-metadata
+
+# 收敛布局，再降到 LLVM
+mlir-opt in.mlir --normalize-memrefs --finalize-memref-to-llvm
+```

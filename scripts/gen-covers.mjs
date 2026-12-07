@@ -56,6 +56,36 @@ const TOPIC_SECTIONS = [
         caption: "LOWERING CHAIN",
         chip: "mlir-opt input.mlir --canonicalize --cse",
       },
+      linalg: {
+        rail: chain(["tensor", "generic", "tile", "fuse"]),
+        active: [],
+        caption: "LINALG SHAPE",
+        chip: "mlir-opt --convert-linalg-to-loops",
+      },
+      memref: {
+        rail: chain(["base", "offset", "sizes", "strides"]),
+        active: [],
+        caption: "MEMREF LAYOUT",
+        chip: "mlir-opt --expand-strided-metadata",
+      },
+      affine: {
+        rail: chain(["bounds", "dependence", "fuse", "tile"]),
+        active: [],
+        caption: "AFFINE ANALYSIS",
+        chip: "mlir-opt --lower-affine",
+      },
+      scf: {
+        rail: chain(["for", "forall", "while", "cf"]),
+        active: [],
+        caption: "SCF SHAPES",
+        chip: "mlir-opt --convert-scf-to-cf",
+      },
+      vector: {
+        rail: chain(["transfer", "contract", "mask", "llvm"]),
+        active: [],
+        caption: "VECTOR LADDER",
+        chip: "mlir-opt --convert-vector-to-llvm",
+      },
       "module-splitting": {
         rail: chain(["weights", "resources", "constants", ".so"]),
         active: [],
