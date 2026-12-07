@@ -1,0 +1,87 @@
+---
+title: GraphBLAS
+subtitle: Graphs are matrices
+summary: Write a graph as a sparse matrix, replace the inner ⊗ and the reduction ⊕ of a matrix multiply with a pluggable semiring, and BFS, shortest paths and connected components all become the same sparse multiply.
+status: ready
+order: 1
+cover: covers/mgraph-overview.svg
+sources:
+  - label: Kepner, GraphBLAS Mathematics (2017 provisional release, PDF via web.archive)
+    href: https://web.archive.org/web/2023/https://www.mit.edu/~kepner/GraphBLAS/GraphBLAS-Math-release.pdf
+  - label: GraphBLAS/graphblas-api-math (official maths spec draft)
+    href: https://github.com/GraphBLAS/graphblas-api-math
+  - label: GraphBLAS/LAGraph (the algorithm layer)
+    href: https://github.com/GraphBLAS/LAGraph
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="Key points" items={['A graph can be written as an adjacency matrix or an incidence matrix; one matrix multiply converts between them.', 'Only six operations are primitive: build, extractTuples, transpose, mxm, eWiseAdd, eWiseMult.', 'The zero element must be both the additive identity and the multiplicative annihilator, or a sparse implementation cannot safely skip zeros.']} />
+
+## What problem does it solve
+
+Graph algorithms are usually written one by one: BFS gets a queue, shortest paths get a heap, connected components get union-find. What they share — iterative propagation over adjacency — is buried under those details.
+
+The matrix view pulls that structure out: write "propagate along edges" as a matrix multiply and "how to merge" as a semiring, and **one sparse multiply kernel runs different graph algorithms**. Graph performance then becomes SpGEMM performance, which has been optimised for thirty years.
+
+## Two matrices, one conversion
+
+| Form | Shape | Expresses | Note |
+| --- | --- | --- | --- |
+| Adjacency `A` | vertex × vertex | directed / weighted / bipartite | `A(i,j)=w` is edge i→j |
+| Incidence `E_start` / `E_end` | edge × vertex | multigraph, hypergraph, multipartite | one row per edge |
+
+They are not two systems:
+
+```text
+A = E_startᵀ ⊕.⊗ E_end
+```
+
+One multiply turns an edge list into adjacency — which is why every algorithm downstream can use the same operators.
+
+## Six primitive operations
+
+`Matrix_build`, `Matrix_extractTuples`, `transpose`, `mxm`, `eWiseAdd`, `eWiseMult`; everything else (extract, assign, apply, reduce, kronecker) composes out of them. That is the engineering bargain: **implement these six well**, and the algorithm layer can pile up freely.
+
+## The zero element is not "numeric zero"
+
+GraphBLAS requires the chosen zero to satisfy both:
+
+- additive identity: `a ⊕ 0 = a`
+- multiplicative annihilator: `a ⊗ 0 = 0`
+
+For a practical reason: sparse implementations do not store zeros and skip them during computation. If zero is not "no contribution" in some semiring, skipping is wrong. So `max.+` has zero −∞ and `min.+` has zero +∞ — **zero is a property of the semiring, not the number 0**.
+
+<FlowDiagram
+  nodes={[{label: 'graph', note: 'edge list or adjacency'}, {label: 'sparse matrix', note: 'CSR / CSC', tone: 'accent'}, {label: 'semiring mxm', note: '⊕ / ⊗ pluggable'}, {label: 'algorithm', note: 'BFS / SSSP / CC'}]}
+  caption="One pipeline: the structure is built once, the algorithmic difference lives entirely in the semiring"
+/>
+
+## Costs and pitfalls
+
+- **Sparsity is not free.** Irregular graphs make SpGEMM load balancing terrible; the tiling wisdom of dense GEMM does not transfer.
+- **A wrong zero fails silently.** Treat `max.+`'s zero as 0 and your shortest path will happily use a fake zero-weight edge.
+- **Mask and accum are different things.** In `C⟨M⟩ = A+B`, the mask decides *where* to write and accum decides *how* to merge with the old value.
+- **Intermediates blow up.** After a few hops the nonzero count can explode; you need masking or a max/min semiring to collapse back to one path.
+
+## Read next
+
+- <I18nLink href="/mgraph/semiring/">Semiring</I18nLink>: swap ⊕ and ⊗ and the same product becomes BFS, shortest path or widest path.
+- <I18nLink href="/mgraph/lagraph/">LAGraph</I18nLink>: the layer that composes these primitives into algorithms.
+
+## Run it yourself
+
+```python
+import graphblas as gb
+
+# four vertices, five directed edges
+A = gb.Matrix.from_coo(
+    [0, 1, 1, 2, 3], [1, 2, 3, 3, 0], [1.0, 1.0, 1.0, 1.0, 1.0],
+    nrows=4, ncols=4,
+)
+v = gb.Vector.from_coo([0], [1.0], size=4)      # BFS frontier
+print(A.mxv(v).to_coo())                        # vertices reachable in one hop
+```

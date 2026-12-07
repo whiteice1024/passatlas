@@ -1,0 +1,167 @@
+---
+import { getCollection } from 'astro:content';
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import { defaultLocale, locales, type Locale } from '../../../i18n/config';
+import { t } from '../../../i18n/ui';
+import { mgraphForLocale, mgraphSlug } from '../../../lib/mgraph';
+import { url } from '../../../lib/url';
+
+export function getStaticPaths() {
+  return locales.map((locale) => ({
+    params: { locale: locale === defaultLocale ? undefined : locale },
+    props: { locale },
+  }));
+}
+
+const { locale } = Astro.props as { locale: Locale };
+
+const entries = mgraphForLocale(
+  await getCollection('mgraph', ({ data }) => data.status === 'ready'),
+  locale,
+);
+---
+
+<BaseLayout
+  title={t(locale, 'mgraph.metaTitle')}
+  description={t(locale, 'mgraph.metaDescription')}
+  locale={locale}
+>
+  <header class="page-head">
+    <div class="container">
+      <p class="eyebrow">{t(locale, 'mgraph.eyebrow')}</p>
+      <h1 class="page-head__title">{t(locale, 'mgraph.heading')}</h1>
+      <p class="lead page-head__lead">{t(locale, 'mgraph.lead')}</p>
+      <p class="page-head__count">{t(locale, 'mgraph.count', { count: entries.length })}</p>
+    </div>
+  </header>
+
+  <div class="container">
+    <ul class="mgraph-list">
+      {
+        entries.map((entry, index) => (
+          <li>
+            <a class="mgraph-list__item" href={url(`/mgraph/${mgraphSlug(entry)}/`, locale)}>
+              <span class="mgraph-list__index">{String(index + 1).padStart(2, '0')}</span>
+              <span class="mgraph-list__main">
+                <span class="mgraph-list__name">{entry.data.title}</span>
+                <span class="mgraph-list__sub">{entry.data.subtitle}</span>
+                <span class="mgraph-list__summary">{entry.data.summary}</span>
+              </span>
+              <span class="mgraph-list__arrow" aria-hidden="true">→</span>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    padding: clamp(40px, 7vw, 76px) 0 clamp(26px, 4vw, 40px);
+  }
+
+  .page-head__title {
+    margin-top: 10px;
+    font-family: var(--font-display);
+    font-size: clamp(34px, 5.4vw, 56px);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+  }
+
+  .page-head__lead {
+    margin-top: 16px;
+    max-width: 760px;
+  }
+
+  .page-head__count {
+    margin-top: 18px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+
+  .mgraph-list {
+    display: grid;
+    gap: 10px;
+    max-width: var(--wrap-narrow);
+    margin: 0;
+    padding: 0 0 64px;
+    list-style: none;
+  }
+
+  .mgraph-list__item {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) 24px;
+    gap: 16px;
+    align-items: baseline;
+    padding: 18px 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    text-decoration: none;
+    transition:
+      border-color 0.18s var(--ease),
+      transform 0.18s var(--ease);
+  }
+
+  .mgraph-list__item:hover {
+    border-color: var(--line-strong);
+    transform: translateY(-2px);
+  }
+
+  .mgraph-list__index {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--faint);
+  }
+
+  .mgraph-list__main {
+    display: grid;
+    gap: 4px;
+  }
+
+  .mgraph-list__name {
+    font-family: var(--font-mono);
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  .mgraph-list__sub {
+    font-family: var(--font-display);
+    font-size: 15px;
+    color: var(--muted);
+  }
+
+  .mgraph-list__summary {
+    margin-top: 4px;
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--ink-soft);
+  }
+
+  .mgraph-list__arrow {
+    justify-self: end;
+    color: var(--muted);
+    transition: transform 0.18s var(--ease);
+  }
+
+  .mgraph-list__item:hover .mgraph-list__arrow {
+    transform: translateX(3px);
+    color: var(--accent-strong);
+  }
+
+  @media (max-width: 560px) {
+    .mgraph-list__item {
+      grid-template-columns: 32px minmax(0, 1fr);
+    }
+
+    .mgraph-list__arrow {
+      display: none;
+    }
+  }
+</style>

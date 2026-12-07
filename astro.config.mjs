@@ -59,6 +59,8 @@ export default defineConfig({
     shikiConfig: {
       theme: paperTheme,
       wrap: true,
+      // MLIR 没有内置语法，借用 LLVM IR 的词法（类型、%值、opcode 形状接近）
+      langAlias: { mlir: 'llvm' },
     },
   },
 });

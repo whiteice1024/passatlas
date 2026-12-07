@@ -1,0 +1,96 @@
+---
+title: Semiring
+subtitle: The algorithm is the choice of ⊕ and ⊗
+summary: How edges combine within a path (⊗) and how paths reduce across each other (⊕) decide whether the same matrix multiply computes shortest paths, widest paths or path counts.
+status: ready
+order: 2
+cover: covers/mgraph-semiring.svg
+sources:
+  - label: GraphBLAS Mathematics, chapters 6, 13 and 22 (zero, mxm, semiring table)
+    href: https://web.archive.org/web/2023/https://www.mit.edu/~kepner/GraphBLAS/GraphBLAS-Math-release.pdf
+  - label: GraphBLAS/graphblas-api-math (semirings and predefined operators)
+    href: https://github.com/GraphBLAS/graphblas-api-math
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="Key points" items={['r(s,t) = ⊕ over all paths of (⊗ over edges within a path). Change the two symbols and you change the algorithm.', 'On one hop all seven semirings give the same sparsity pattern; they only diverge once a second hop creates multiple paths.', 'Combining all paths (+.×) and selecting one extremal path (max.+/min.+) are different semantics, not optimisations of each other.']} />
+
+## What problem does it solve
+
+Same graph, three questions: fewest hops, smallest weight sum, largest bottleneck. Intuitively three algorithms; formally they differ in exactly two operators:
+
+```text
+r(s, t) = ⊕_{P ∈ 𝒫(s→t)}  ( ⊗_{e ∈ P} w(e) )
+```
+
+- **inner ⊗**: combine the edge weights of one path into a single number;
+- **outer ⊕**: reduce the results of all possible paths into one number.
+
+Swap the symbols and BFS becomes shortest path, then widest path — **the matvec kernel does not change**.
+
+## Seven semirings
+
+| ⊕.⊗ | path value g(P) | result r(s,t) | typical algorithm |
+| --- | --- | --- | --- |
+| `+.×` | ∏ wᵢ | Σ_P ∏ wᵢ | path counting, connection strength, probabilistic sums |
+| `max.×` | ∏ wᵢ | max_P ∏ wᵢ | most reliable / maximum product path |
+| `min.×` | ∏ wᵢ | min_P ∏ wᵢ | minimum product path |
+| `max.+` | Σ wᵢ | max_P Σ wᵢ | longest weighted path |
+| `min.+` | Σ wᵢ | min_P Σ wᵢ | shortest path (tropical, Dijkstra) |
+| `max.min` | minᵢ wᵢ | max_P minᵢ wᵢ | widest / maximum capacity path |
+| `min.max` | maxᵢ wᵢ | min_P maxᵢ wᵢ | minimax bottleneck path |
+
+The zeros are 0, 0, 0, −∞, +∞ for the first five and 0 for the last two. A wrong zero gives a wrong answer — the rule the <I18nLink href="/mgraph/">GraphBLAS</I18nLink> page hammers on.
+
+## Two observations
+
+**1. One hop shows nothing.** With a single hop each target has exactly one path, ⊕ never fires (`a ⊕ 0 = a`), and all seven semirings produce the same sparsity pattern with different values.
+
+**2. Two hops diverge.** Once multiple paths exist:
+
+- `+.×` **sums the contributions of all paths**;
+- the other six reduce with max/min, keeping **one extremal path**.
+
+That is why BFS works with almost any semiring (only ⊗ matters) while SSSP demands `min.+`.
+
+<FlowDiagram
+  nodes={[{label: 'A', note: 'adjacency'}, {label: '⊗', note: 'within a path', tone: 'accent'}, {label: '⊕', note: 'across paths', tone: 'accent'}, {label: 'r(s,t)', note: 'the answer'}]}
+  caption="One sparse-multiply skeleton; the algorithmic difference is two symbols"
+/>
+
+## Graph merging is matrix arithmetic too
+
+The four ways to merge two graphs map onto matrix operations:
+
+| Case | Matrix form | Semantics |
+| --- | --- | --- |
+| same vertex set | `eWiseAdd` (pattern union) | element-wise merge, overlaps go through ⊕ |
+| disjoint vertex sets | block diagonal | disjoint union |
+| partially overlapping | relabel, then case 1 | needs one permutation |
+| merge plus cross edges | build after concatenation | equivalent to eWiseAdd of a sparse block |
+
+In one line: **union is ⊕, intersection/scaling is ⊗**, and the rest is index bookkeeping.
+
+## Costs and pitfalls
+
+- **Floating point is not associative.** Parallel `+.×` reductions change results; fix the reduction tree (or use an integer semiring) if you need reproducibility.
+- **Semirings are not interchangeable.** Change ⊕ and you must re-check the zero rules, or sparse skipping silently computes the wrong thing.
+- **Extremal semirings lose information.** `min.+` gives the distance, not the path; keep parents separately.
+- **Nonzeros grow with hops.** After two hops `+.×` can multiply the nonzero count; real implementations pair it with masks and truncation.
+
+## Run it yourself
+
+```python
+import graphblas as gb
+
+A = gb.Matrix.from_coo([0, 1, 2], [1, 2, 0], [2.0, 3.0, 4.0], nrows=3, ncols=3)
+
+# same A, different semiring, different algorithm
+print(A.mxm(A, gb.semiring.plus_times).to_coo())     # two-hop path sums
+print(A.mxm(A, gb.semiring.min_plus).to_coo())       # two-hop shortest path
+print(A.mxm(A, gb.semiring.max_min).to_coo())        # two-hop widest path
+```

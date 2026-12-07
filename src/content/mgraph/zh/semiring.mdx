@@ -1,0 +1,96 @@
+---
+title: Semiring
+subtitle: 算法策略就是 ⊕ / ⊗ 的选择
+summary: 路径内怎么组合（⊗）、跨路径怎么归约（⊕），这两个选择决定了同一个矩阵乘算出的是最短路、最宽路径还是路径计数。
+status: ready
+order: 2
+cover: covers/mgraph-semiring.svg
+sources:
+  - label: GraphBLAS Mathematics 第 6、13、22 章（零元素、mxm、半环算法表）
+    href: https://web.archive.org/web/2023/https://www.mit.edu/~kepner/GraphBLAS/GraphBLAS-Math-release.pdf
+  - label: GraphBLAS/graphblas-api-math（半环与预定义算子）
+    href: https://github.com/GraphBLAS/graphblas-api-math
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="要点" items={['r(s,t) = ⊕ 跨所有路径（⊗ 路径内的边权）。两个符号换了，算法就换了。', '单跳时 7 个半环的稀疏结构完全一样，差别只在两跳之后出现多路径时。', '合并所有路径（+.×）与只选一条极值路径（max.+/min.+）是两类完全不同的语义。']} />
+
+## 它解决什么问题
+
+同一张图，问「最少几跳」「最小权重和」「最大瓶颈」——直觉上这是三个算法，实际上它们只差两处运算：
+
+```text
+r(s, t) = ⊕_{P ∈ 𝒫(s→t)}  ( ⊗_{e ∈ P} w(e) )
+```
+
+- **路径内 ⊗**：把一条路径上的边权组合成一个数；
+- **跨路径 ⊕**：把所有可能路径的结果归约成一个数。
+
+换掉这两个符号，BFS 就变成最短路，再换成最宽路径——**matvec 的内核一行不用改**。
+
+## 七个半环
+
+| ⊕.⊗ | 路径值 g(P) | 最终结果 r(s,t) | 典型算法 |
+| --- | --- | --- | --- |
+| `+.×` | ∏ wᵢ | Σ_P ∏ wᵢ | 路径计数、连通强度、概率路径求和 |
+| `max.×` | ∏ wᵢ | max_P ∏ wᵢ | 最大可靠性/最大乘积路径 |
+| `min.×` | ∏ wᵢ | min_P ∏ wᵢ | 最小乘积路径 |
+| `max.+` | Σ wᵢ | max_P Σ wᵢ | 最长加权路径 |
+| `min.+` | Σ wᵢ | min_P Σ wᵢ | 最短路（热带半环，对应 Dijkstra） |
+| `max.min` | minᵢ wᵢ | max_P minᵢ wᵢ | 最宽/最大容量路径 |
+| `min.max` | maxᵢ wᵢ | min_P maxᵢ wᵢ | 最小最大瓶颈路径 |
+
+前五个的非零元素分别是 0、0、0、−∞、+∞；`max.min` 与 `min.max` 的零取 0。零取错，结论就错——这正是 <I18nLink href="/mgraph/">GraphBLAS</I18nLink> 页强调的那条规则。
+
+## 两个关键观察
+
+**1. 单跳没有差别。** 一跳时每个终点只有一条路径，⊕ 根本不起作用（`a ⊕ 0 = a`），7 个半环算出的稀疏结构完全一致，只有赋的值不同。
+
+**2. 两跳才分道扬镳。** 出现多路径后：
+
+- `+.×` 把**所有路径**的贡献加起来；
+- 其余六个用 max/min 归约，**只保留一条极值路径**。
+
+这也是为什么 BFS 用哪个半环都行（只要 ⊗ 正确），而 SSSP 必须用 `min.+`。
+
+<FlowDiagram
+  nodes={[{label: 'A', note: '邻接矩阵'}, {label: '⊗', note: '路径内组合', tone: 'accent'}, {label: '⊕', note: '跨路径归约', tone: 'accent'}, {label: 'r(s,t)', note: '算法结果'}]}
+  caption="同一个稀疏矩阵乘骨架，算法差异被压缩到两个符号里"
+/>
+
+## 图合并也是矩阵运算
+
+两图合并的四种情形，在矩阵上各有对应写法：
+
+| 情形 | 矩阵写法 | 语义 |
+| --- | --- | --- |
+| 顶点集相同 | `eWiseAdd`（模式取并集） | 逐元素合并，重叠边交给 ⊕ |
+| 顶点集不相交 | 块对角拼接 | disjoint union |
+| 顶点部分重叠 | 先重标号，再走第一种 | 需要一次置换 |
+| 合并时加跨边 | 拼完再 `build` 追加 | 等价于 eWiseAdd 一个稀疏块 |
+
+一句话：**并集是 ⊕，交集/缩放是 ⊗**，剩下的都是下标对齐问题。
+
+## 代价与坑
+
+- **浮点不满足结合律。** `+.×` 在并行归约下结果会变；要可复现，就得固定归约树（或用整数半环）。
+- **半环不能随便换。** 换了 ⊕ 就必须重新检查零元素是否仍满足两条规则，否则稀疏跳过会算错。
+- **极值半环会丢信息。** `min.+` 只给最短路长度，不给路径本身；要路径得额外存 parent。
+- **多跳的非零爆炸。** `+.×` 两跳之后非零数可能翻几倍，实际实现要配套 mask 与截断。
+
+## 自己跑一遍
+
+```python
+import graphblas as gb
+
+A = gb.Matrix.from_coo([0, 1, 2], [1, 2, 0], [2.0, 3.0, 4.0], nrows=3, ncols=3)
+
+# 同一个 A，换半环就是换算法
+print(A.mxm(A, gb.semiring.plus_times).to_coo())     # 两跳路径计数/求和
+print(A.mxm(A, gb.semiring.min_plus).to_coo())       # 两跳最短路
+print(A.mxm(A, gb.semiring.max_min).to_coo())        # 两跳最宽路径
+```

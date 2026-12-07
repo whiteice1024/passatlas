@@ -176,6 +176,45 @@ const TOPIC_SECTIONS = [
     },
   },
   {
+    dir: "src/content/mgraph",
+    prefix: "mgraph-",
+    color: "#1f5e63",
+    label: "MATRIX GRAPH",
+    footer: "graphblas · lagraph",
+    specs: {
+      overview: {
+        rail: chain(["graph", "matrix", "semiring", "algorithm"]),
+        active: [],
+        caption: "GRAPH AS MATRIX",
+        chip: "A = E_startᵀ ⊗ E_end",
+      },
+      semiring: {
+        rail: chain(["⊗", "⊕", "r(s,t)"]),
+        active: [],
+        caption: "SEMIRING CHOICE",
+        chip: "min.+ → SSSP",
+      },
+      lagraph: {
+        rail: chain(["GraphBLAS", "LAGraph", "application"]),
+        active: [],
+        caption: "ALGORITHM LAYER",
+        chip: "LAGraph_TriangleCount",
+      },
+      compiler: {
+        rail: chain(["IR", "graph", "SpGEMM", "analysis"]),
+        active: [],
+        caption: "ANALYSIS AS SPGEMM",
+        chip: "LAGraph_CFL_reachability",
+      },
+      coloring: {
+        rail: chain(["live ranges", "IG", "MIS", "colors"]),
+        active: [],
+        caption: "COLOURING PATH",
+        chip: "LAGraph_coloring_MIS",
+      },
+    },
+  },
+  {
     dir: "src/content/iree",
     prefix: "iree-",
     color: "#3a3f7a",

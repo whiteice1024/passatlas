@@ -1,0 +1,109 @@
+---
+title: 干扰图着色
+subtitle: 从 LLVM 到 LAGraph 的一条具体路径
+summary: 寄存器分配的着色一步，可以整段交给 LAGraph：把 live range 建成干扰图，调 coloring_MIS 拿颜色，再映射回物理寄存器。麻烦的不是算法，是接口契约和可复现性。
+status: ready
+order: 5
+cover: covers/mgraph-coloring.svg
+source: experimental/algorithm/LAGraph_coloring_MIS.c
+sources:
+  - label: LAGraph · coloring_MIS 实现（固定 commit 7543de1）
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/experimental/algorithm/LAGraph_coloring_MIS.c
+  - label: LAGraph · LAGraphX.h（coloring / MIS / 实验接口）
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/include/LAGraphX.h
+  - label: LAGraph · LAGraph.h（SortByDegree 与缓存属性）
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/include/LAGraph.h
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="要点" items={['干扰图天然无向、无自环：节点是 live range，边是「同时活跃」。', 'coloring_MIS 没有「顺序」入参，内部是随机 MIS；要确定性就得自己写度序 ordered-MIS。', '颜色从 1 开始、缓存必须预热、LG_check_coloring 只认 SuiteSparse——这三条最容易踩。']} />
+
+## 它解决什么问题
+
+寄存器分配的最后一步是「给每个值一个物理寄存器，且同时活跃的两个值不能同寄存器」——这就是图着色。经典做法是 Chaitin-Briggs 的度简化 + 着色，LLVM 现在的贪心分配器走的是另一条路。
+
+用 LAGraph 的动机不是「图着色更快」，而是**干扰图本来就是一个稀疏图对象**，度、对称性、独立集这些量在 LAGraph 里已经有缓存和现成实现。
+
+## 干扰图
+
+| 概念 | 图论对象 |
+| --- | --- |
+| live range / 虚拟寄存器 | 顶点 |
+| 两个值同时活跃 | 边（无向、无自环） |
+| 物理寄存器 | 颜色 |
+| spill | 颜色数 > k 时剩下的顶点 |
+
+天然无向是关键：着色算法要求无向结构，而干扰图正好满足；`LAGraph_Cached_IsSymmetricStructure` 可以顺手校验这一点。
+
+<FlowDiagram
+  nodes={[{label: 'MachineFunction', note: 'live ranges'}, {label: 'interference graph', note: '(i,j) 边', tone: 'accent'}, {label: 'LAGraph_Graph', note: '缓存度/对称性'}, {label: 'colors', note: '1..k'}, {label: 'spill', note: '颜色用尽'}]}
+  caption="五个阶段：建图 → 装配 → 着色 → 映射 → 校验"
+/>
+
+## 调用流程
+
+**阶段 0：初始化**（每个编译单元一次）
+
+```c
+LAGraph_Init(msg);      // 内部同时 GrB_init
+LG_Random_Init(msg);    // MIS 用到随机数：要可复现就固定 seed
+```
+
+**阶段 1：建图并装配**
+
+- 每个 live range 映射到 `[0,n)` 连续下标；
+- 每条干涉边 `(u,v)` **同时写 `(u,v)` 与 `(v,u)`**，保证结构对称；
+- `GrB_Matrix_build` 成结构矩阵，再 `LAGraph_New(&G, &A, LAGRAPH_ADJACENCY_UNDIRECTED, msg)`。
+
+**阶段 2：缓存预热**（一次计算，多 pass 复用）
+
+```c
+LAGraph_DeleteSelfEdges(G, msg);
+LAGraph_Cached_OutDegree(G, msg);
+LAGraph_Cached_IsSymmetricStructure(G, msg);
+```
+
+**阶段 3：着色**
+
+```c
+GrB_Vector color; int num_colors;
+LAGraph_coloring_MIS(&color, &num_colors, G, msg);   // 颜色从 1 开始
+```
+
+**阶段 4：映射与 spill**。`num_colors > k` 时，按度序（`LAGr_SortByDegree`）从大到小挑 spill 候选。
+
+**阶段 5：校验**。`LG_check_coloring` 遍历 CSC 检查相邻是否异色——**只有 SuiteSparse 后端可用**。
+
+## 两条路线，别混
+
+| 路线 | 做法 | 确定性 | 工作量 |
+| --- | --- | --- | --- |
+| A | 直接用 `coloring_MIS` | 否（内部随机 MIS，seed=20） | 零 |
+| B | 用 `SortByDegree` 的度序驱动 ordered-MIS | 是 | 需要少量改写 |
+
+关键事实：`coloring_MIS` **没有顺序入参**，而 `LAGr_SortByDegree` 输出的是普通 `int64_t *P` 数组，两者不能直接拼起来。所以「把度序喂给着色」不是调用问题，是要自己写循环。
+
+编译器要求可复现构建的话，路线 B 是唯一选择。
+
+## 代价与坑
+
+- **缓存没预热就调用**会得到 `LAGRAPH_NOT_CACHED`；`coloring_MIS` 内部虽然会补算，但 Advanced 层不会。
+- **颜色从 1 开始**，且是稠密 UINT32/UINT64 向量——别按 0 基下标去取。
+- **自环要先删**。IG 理论无自环，但建图时同一下标重复出现就会造出自环，`LAGraph_DeleteSelfEdges` 是防御性步骤。
+- **随机性会传染**。MIS 的 seed 不固定，同一份 IR 两次编译可能得到不同分配，diff 会炸。
+
+## 和站里 regalloc 的关系
+
+<I18nLink href="/passes/regalloc/">regalloc</I18nLink> 讲的是 LLVM 自己的贪心分配与度简化；这一页是它的「图算法版」：同一步骤，换成稀疏线性代数库来做。两者可以互为验证——用 LAGraph 的结果去校验 LLVM 的分配，或者反过来。
+
+## 自己跑一遍
+
+```bash
+git clone --depth 1 https://github.com/GraphBLAS/LAGraph
+ls LAGraph/experimental/benchmark/coloring_MIS_demo.c   # 从 Matrix Market 读图并着色
+grep -n "coloring_MIS" LAGraph/include/LAGraphX.h       # 接口与颜色约定
+```

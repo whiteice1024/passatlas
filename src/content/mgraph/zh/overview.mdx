@@ -1,0 +1,89 @@
+---
+title: GraphBLAS
+subtitle: 图即矩阵
+summary: 把图写成稀疏矩阵，把矩阵乘的内层 ⊗ 与归约 ⊕ 换成可插拔的半环，BFS、最短路、连通分量就都变成同一个稀疏矩阵乘——这就是 GraphBLAS 的全部想法。
+status: ready
+order: 1
+cover: covers/mgraph-overview.svg
+sources:
+  - label: Kepner, GraphBLAS Mathematics（2017 临时版，PDF 经 web.archive 镜像）
+    href: https://web.archive.org/web/2023/https://www.mit.edu/~kepner/GraphBLAS/GraphBLAS-Math-release.pdf
+  - label: GraphBLAS/graphblas-api-math（正式数学规范草案仓库）
+    href: https://github.com/GraphBLAS/graphblas-api-math
+  - label: GraphBLAS/LAGraph（算法层实现）
+    href: https://github.com/GraphBLAS/LAGraph
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="要点" items={['图可以写成邻接矩阵，也可以写成关联矩阵；两者用一次矩阵乘就能互相转换。', '真正基础的运算只有 6 个：build、extractTuples、transpose、mxm、eWiseAdd、eWiseMult。', '零元素必须同时是加法单位元与乘法零化元，否则稀疏实现无法安全跳过零。']} />
+
+## 它解决什么问题
+
+图算法通常各写各的：BFS 用队列，最短路用堆，连通分量用并查集。它们共同的结构——在邻接关系上迭代——被各自的实现细节盖住了。
+
+矩阵视角把这层结构提出来：只要把「沿边传播」写成矩阵乘、把「怎么合并」写成半环，**同一个稀疏矩阵乘内核就能跑不同的图算法**。于是图算法的性能问题变成 SpGEMM 的性能问题，而后者已经被优化了三十年。
+
+## 两种矩阵，一次转换
+
+| 表示 | 形状 | 表达力 | 备注 |
+| --- | --- | --- | --- |
+| 邻接矩阵 `A` | 顶点 × 顶点 | 有向/带权/二分图 | `A(i,j)=w` 表示边 i→j |
+| 关联矩阵 `E_start` / `E_end` | 边 × 顶点 | 多重图、超图、多部图 | 一条边占一行 |
+
+两者不是两套体系：
+
+```text
+A = E_startᵀ ⊕.⊗ E_end
+```
+
+一次矩阵乘就把「边列表」变成「邻接关系」。这也是为什么后面的算法全都能用同一套算子表达。
+
+## 六个基础运算
+
+`Matrix_build`、`Matrix_extractTuples`、`transpose`、`mxm`、`eWiseAdd`、`eWiseMult`——其余（extract、assign、apply、reduce、kronecker）都能由它们组合出来。
+
+这也是 GraphBLAS 的工程价值：**实现只需要把这六个做快**，算法层可以随便堆。
+
+## 零元素：不是「数值 0」
+
+GraphBLAS 强制所选零元素同时满足：
+
+- 加法单位元：`a ⊕ 0 = a`
+- 乘法零化元：`a ⊗ 0 = 0`
+
+原因很实际：稀疏实现不存储零，计算时直接跳过。若零在某个半环里不等于「无贡献」，跳过就会算错。于是 `max.+` 的零是 −∞，`min.+` 的零是 +∞——**零是半环的属性，不是数值 0**。
+
+<FlowDiagram
+  nodes={[{label: 'graph', note: '边列表或邻接表'}, {label: 'sparse matrix', note: 'CSR / CSC', tone: 'accent'}, {label: 'semiring mxm', note: '⊕ / ⊗ 可插拔'}, {label: 'algorithm', note: 'BFS / SSSP / CC'}]}
+  caption="一条流水线：图结构只搬一次，算法差异全部落在半环上"
+/>
+
+## 代价与坑
+
+- **稀疏性不是免费的。** 高度不规则的图会让 SpGEMM 的负载极不均衡，稠密 GEMM 那套 tile 化经验直接失效。
+- **零元素搞错就静默错。** 把 `max.+` 的零当成 0，最短路会算出一条「0 权边」的假路径。
+- **掩码与累加容易混。** `C⟨M⟩ = A+B` 里 mask 决定「写哪些位置」，accum 决定「旧值怎么合并」，两者语义完全不同。
+- **中间结果会膨胀。** 多跳之后非零数可能爆炸，需要按层截断或用 `min`/`max` 半环压回一条路径。
+
+## 往下读
+
+- <I18nLink href="/mgraph/semiring/">Semiring</I18nLink>：⊕ 与 ⊗ 换一换，同一个乘积就变成 BFS、最短路或最宽路径。
+- <I18nLink href="/mgraph/lagraph/">LAGraph</I18nLink>：把这套原语组合成算法库的那一层。
+
+## 自己跑一遍
+
+```python
+import graphblas as gb
+
+# 4 个顶点、5 条边的有向图
+A = gb.Matrix.from_coo(
+    [0, 1, 1, 2, 3], [1, 2, 3, 3, 0], [1.0, 1.0, 1.0, 1.0, 1.0],
+    nrows=4, ncols=4,
+)
+v = gb.Vector.from_coo([0], [1.0], size=4)      # BFS 的初始 frontier
+print(A.mxv(v).to_coo())                        # 一跳能到哪些顶点
+```

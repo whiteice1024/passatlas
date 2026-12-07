@@ -1,0 +1,85 @@
+---
+title: LAGraph
+subtitle: 算法层，不是编译器
+summary: GraphBLAS 是「图算法的 BLAS」，LAGraph 就是「图算法的 LAPACK」：把少数几个原语组合成 BFS、SSSP、连通分量，并用缓存属性把重复预处理砍掉。
+status: ready
+order: 3
+cover: covers/mgraph-lagraph.svg
+source: include/LAGraph.h
+sources:
+  - label: GraphBLAS/LAGraph（源码，stable 分支 HEAD 7543de1）
+    href: https://github.com/GraphBLAS/LAGraph
+  - label: LAGraph 文档站
+    href: https://graphblas.github.io/LAGraph/
+  - label: SuiteSparse:GraphBLAS（LAGraph 的硬依赖）
+    href: https://github.com/DrTimothyAldenDavis/GraphBLAS
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="要点" items={['LAGraph 不做稀疏矩阵运算，它把 GraphBLAS 原语组合成完整算法。', 'LAGraph_Graph 是非不透明结构体：邻接矩阵 + 一组可重建的缓存属性。', 'Basic API 会顺手算缓存（可修改 G），Advanced API 要求缓存预先就绪，否则 LAGRAPH_NOT_CACHED。']} />
+
+## 它解决什么问题
+
+有了 GraphBLAS，写 BFS 仍然需要知道 push/pull 怎么切、frontier 用什么类型、何时转置。每个使用者都会再发明一遍这些细节。
+
+LAGraph 把这些细节收进库：**你给一张图和一个参数，它给你结果**；想调策略就用 Advanced 层显式选算法。定位类比很直白——BLAS 提供矩阵乘，LAPACK 在它上面提供分解；GraphBLAS 提供稀疏原语，LAGraph 在它上面提供图算法。
+
+## 一张图对象，七个缓存
+
+`LAGraph_Graph` 是**非不透明**的结构体，应用可以直接读字段：
+
+| 组件 | 内容 | 谁在用 |
+| --- | --- | --- |
+| `A` + `kind` | 邻接矩阵与有向/无向 | 所有算法 |
+| `AT` | 转置 | push/pull BFS、PageRank |
+| `out_degree` / `in_degree` | 出入度向量 | 三角形计数、度排序、着色 |
+| `is_symmetric_structure` | 结构是否对称（三态） | CC、三角形 |
+| `emin` / `emax` | 边权上下界（值/界/未知三态） | SSSP delta-stepping 选 Δ |
+
+缓存是这个库的性能核心：算一次、多次复用；图变了就整体失效重算。
+
+<FlowDiagram
+  nodes={[{label: 'GraphBLAS', note: '稀疏原语'}, {label: 'LAGraph', note: '算法 + 缓存', tone: 'accent'}, {label: 'application', note: '图分析 / 编译器'}]}
+  caption="LAGraph 只做「怎么把原语组合成算法」这一层"
+/>
+
+## 两级 API
+
+| 维度 | Basic（`LAGraph_*`） | Advanced（`LAGr_*`） |
+| --- | --- | --- |
+| 面向 | 开箱即用 | 需要选算法/调参 |
+| 对 G | in/out，可能顺手算缓存 | in only，缓存必须先备好 |
+| 例子 | `LAGraph_TriangleCount` | `LAGr_TriangleCount(method, presort)` |
+
+Advanced 层用枚举暴露策略（三角形计数有 6 种方法），Basic 层替你挑。
+
+## 算法面
+
+遍历（BFS 单源/多源/双向）、连通性（WCC/SCC）、最短路（Bellman-Ford、delta-stepping、直径）、中心性（Betweenness、PageRank、HITS）、社区（Louvain、CDLP）、子图（三角形、k-truss、k-core、MIS、着色）、流（MaxFlow、最小生成森林）、以及正则路径查询与 CFL 可达性（实验层）。
+
+## 代价与坑
+
+- **硬依赖 SuiteSparse:GraphBLAS v9.0.0+。** 部分实验 API 直接用 `GxB_*` 扩展，换后端会返回 `GrB_NOT_IMPLEMENTED`。
+- **实验层不许用来做 benchmark。** 仓库 README 明确写了这条约定，引用性能数字时要看清是稳定层还是实验层。
+- **Basic 层会改你的图。** 它可能补算缓存字段，只读场景要用 Advanced 层。
+- **它不是编译器。** 没有 parser/IR/codegen，别指望「接上就能编译」。
+
+## 往下读
+
+- <I18nLink href="/mgraph/compiler/">稀疏线性代数 × 编译器</I18nLink>：这些函数在编译器分析里分别对应什么。
+- <I18nLink href="/mgraph/coloring/">干扰图着色</I18nLink>：一个具体的 pass 级用法。
+
+## 自己跑一遍
+
+```bash
+git clone --depth 1 https://github.com/GraphBLAS/LAGraph
+cd LAGraph && make && make test
+# 跑一个自带 demo（图来自 data/ 下的 Matrix Market 文件）
+./build/lg_demo 2>/dev/null || ls build | head
+```
+
+依赖 SuiteSparse:GraphBLAS，先装它再 `make`。

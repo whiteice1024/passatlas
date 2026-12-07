@@ -162,4 +162,38 @@ const planning = defineCollection({
   schema: planningSchema,
 });
 
-export const collections = { passes, pgo, mlir, iree, planning };
+/**
+ * Matrix Graph 版块：图即稀疏矩阵、半环即算法策略，
+ *   src/content/mgraph/zh/overview.mdx → /mgraph/overview/
+ */
+const mgraphSchema = z.object({
+  /** 页面标识，如 GraphBLAS */
+  title: z.string(),
+  /** 当前语言的短名 */
+  subtitle: z.string(),
+  /** 列表与 meta description 用的一句话 */
+  summary: z.string(),
+  status: z.enum(['ready', 'draft']).default('ready'),
+  order: z.number().default(100),
+  /** upstream 实现文件（LAGraph / GraphBLAS 仓库内的路径） */
+  source: z.string().optional(),
+  /** 封面图，与 pass 页同一版式；由 scripts/gen-covers.mjs 生成 */
+  cover: z.string(),
+  /** 资料来源：规范、论文、仓库 */
+  sources: z
+    .array(
+      z.object({
+        label: z.string(),
+        href: z.string(),
+      }),
+    )
+    .default([]),
+  updated: z.coerce.date().optional(),
+});
+
+const mgraph = defineCollection({
+  loader: glob({ base: './src/content/mgraph', pattern: '**/*.{md,mdx}' }),
+  schema: mgraphSchema,
+});
+
+export const collections = { passes, pgo, mlir, iree, planning, mgraph };

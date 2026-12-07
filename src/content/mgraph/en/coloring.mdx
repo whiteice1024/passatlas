@@ -1,0 +1,109 @@
+---
+title: Interference graph colouring
+subtitle: One concrete path from LLVM to LAGraph
+summary: "The colouring step of register allocation can be handed to LAGraph wholesale: build the interference graph from live ranges, call coloring_MIS, map colours back to physical registers. The algorithm is the easy part; the contracts and reproducibility are not."
+status: ready
+order: 5
+cover: covers/mgraph-coloring.svg
+source: experimental/algorithm/LAGraph_coloring_MIS.c
+sources:
+  - label: LAGraph · coloring_MIS implementation (pinned 7543de1)
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/experimental/algorithm/LAGraph_coloring_MIS.c
+  - label: LAGraph · LAGraphX.h (coloring / MIS / experimental API)
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/include/LAGraphX.h
+  - label: LAGraph · LAGraph.h (SortByDegree and cached properties)
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/include/LAGraph.h
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="Key points" items={['The interference graph is undirected and self-loop free: nodes are live ranges, edges mean "live at the same time".', 'coloring_MIS takes no ordering argument and uses a random MIS internally; determinism means writing a degree-ordered MIS yourself.', 'Three traps: colours start at 1, caches must be pre-warmed, and LG_check_coloring only works on the SuiteSparse backend.']} />
+
+## What problem does it solve
+
+The last step of register allocation is "give every value a physical register, and never give two simultaneously live values the same one" — graph colouring. The classic route is Chaitin-Briggs degree simplification; LLVM's greedy allocator takes a different path.
+
+The reason to involve LAGraph is not "graph colouring is faster" but that **the interference graph is already a sparse graph object**, and degree, symmetry and independent sets are all first-class there, with caches.
+
+## The interference graph
+
+| Concept | Graph object |
+| --- | --- |
+| live range / virtual register | vertex |
+| two values live at once | edge (undirected, no self-loop) |
+| physical register | colour |
+| spill | vertices left when colours exceed k |
+
+Undirectedness is the key property: colouring algorithms want an undirected structure and the interference graph provides it; `LAGraph_Cached_IsSymmetricStructure` lets you assert it.
+
+<FlowDiagram
+  nodes={[{label: 'MachineFunction', note: 'live ranges'}, {label: 'interference graph', note: '(i,j) edges', tone: 'accent'}, {label: 'LAGraph_Graph', note: 'cached degree/symmetry'}, {label: 'colors', note: '1..k'}, {label: 'spill', note: 'colours exhausted'}]}
+  caption="Five stages: build, attach, colour, map, verify"
+/>
+
+## The call flow
+
+**Stage 0: initialise** (once per compilation unit)
+
+```c
+LAGraph_Init(msg);      // also calls GrB_init
+LG_Random_Init(msg);    // MIS draws random numbers: fix the seed for reproducibility
+```
+
+**Stage 1: build and attach**
+
+- map every live range to a dense index in `[0,n)`;
+- write each interference edge `(u,v)` **both ways**, so the structure is symmetric;
+- `GrB_Matrix_build` into a structural matrix, then `LAGraph_New(&G, &A, LAGRAPH_ADJACENCY_UNDIRECTED, msg)`.
+
+**Stage 2: pre-warm caches** (compute once, reuse across passes)
+
+```c
+LAGraph_DeleteSelfEdges(G, msg);
+LAGraph_Cached_OutDegree(G, msg);
+LAGraph_Cached_IsSymmetricStructure(G, msg);
+```
+
+**Stage 3: colour**
+
+```c
+GrB_Vector color; int num_colors;
+LAGraph_coloring_MIS(&color, &num_colors, G, msg);   // colours start at 1
+```
+
+**Stage 4: map and spill.** When `num_colors > k`, pick spill candidates by degree (`LAGr_SortByDegree`), largest first.
+
+**Stage 5: verify.** `LG_check_coloring` walks the CSC and checks adjacent vertices differ — **SuiteSparse backend only**.
+
+## Two routes, do not mix them
+
+| Route | Approach | Deterministic | Work |
+| --- | --- | --- | --- |
+| A | call `coloring_MIS` directly | no (internal random MIS, seed=20) | none |
+| B | drive an ordered MIS with `SortByDegree`'s degree order | yes | small rewrite |
+
+The key fact: `coloring_MIS` **has no ordering argument**, and `LAGr_SortByDegree` returns a plain `int64_t *P`. They do not plug together; feeding the degree order into colouring is your loop to write.
+
+If the compiler needs reproducible builds, route B is the only option.
+
+## Costs and pitfalls
+
+- **Calling Advanced functions before caches are warm** yields `LAGRAPH_NOT_CACHED`; `coloring_MIS` fills them in, but the Advanced layer will not.
+- **Colours start at 1** and the vector is dense UINT32/UINT64 — do not index it as if it were zero-based.
+- **Delete self-loops first.** The interference graph has none by theory, but duplicate indices during construction create them; `LAGraph_DeleteSelfEdges` is the defensive step.
+- **Randomness leaks.** With a floating seed, the same IR can allocate differently across builds and diffs explode.
+
+## Relation to regalloc on this site
+
+<I18nLink href="/passes/regalloc/">regalloc</I18nLink> covers LLVM's own greedy allocator and degree simplification; this page is the graph-algorithm version of the same step. They make good oracles for each other — use LAGraph's colouring to check LLVM's allocation, or the other way round.
+
+## Run it yourself
+
+```bash
+git clone --depth 1 https://github.com/GraphBLAS/LAGraph
+ls LAGraph/experimental/benchmark/coloring_MIS_demo.c   # reads Matrix Market, then colours
+grep -n "coloring_MIS" LAGraph/include/LAGraphX.h       # interface and colour convention
+```

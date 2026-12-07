@@ -1,0 +1,85 @@
+---
+title: LAGraph
+subtitle: An algorithm layer, not a compiler
+summary: GraphBLAS is the BLAS of graph algorithms; LAGraph is the LAPACK. It composes a handful of primitives into BFS, SSSP and connected components, and caches the preprocessing those algorithms keep repeating.
+status: ready
+order: 3
+cover: covers/mgraph-lagraph.svg
+source: include/LAGraph.h
+sources:
+  - label: GraphBLAS/LAGraph (source, stable HEAD 7543de1)
+    href: https://github.com/GraphBLAS/LAGraph
+  - label: LAGraph documentation
+    href: https://graphblas.github.io/LAGraph/
+  - label: SuiteSparse:GraphBLAS (hard dependency)
+    href: https://github.com/DrTimothyAldenDavis/GraphBLAS
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="Key points" items={['LAGraph does no sparse arithmetic itself; it composes GraphBLAS primitives into complete algorithms.', 'LAGraph_Graph is a transparent struct: an adjacency matrix plus a set of rebuildable cached properties.', 'The Basic API may compute caches (and mutate G); the Advanced API requires them pre-warmed or returns LAGRAPH_NOT_CACHED.']} />
+
+## What problem does it solve
+
+With GraphBLAS in hand, writing BFS still means knowing when to switch push/pull, what the frontier type is, when to transpose. Everyone re-invents it.
+
+LAGraph collects those details: **give it a graph and a parameter, get a result**; if you want to choose the strategy, use the Advanced layer. The analogy is explicit — BLAS gives you matrix multiply, LAPACK gives you factorisations; GraphBLAS gives sparse primitives, LAGraph gives graph algorithms.
+
+## One graph object, seven caches
+
+`LAGraph_Graph` is **not opaque**; applications may read its fields:
+
+| Component | Contents | Used by |
+| --- | --- | --- |
+| `A` + `kind` | adjacency matrix, directed or undirected | every algorithm |
+| `AT` | transpose | push/pull BFS, PageRank |
+| `out_degree` / `in_degree` | degree vectors | triangle counting, degree sort, colouring |
+| `is_symmetric_structure` | structural symmetry (tri-state) | CC, triangle counting |
+| `emin` / `emax` | edge weight bounds (value/bound/unknown) | SSSP delta-stepping picks Δ |
+
+Caching is the performance core: compute once, reuse across calls; mutate the graph and it invalidates.
+
+<FlowDiagram
+  nodes={[{label: 'GraphBLAS', note: 'sparse primitives'}, {label: 'LAGraph', note: 'algorithms + caches', tone: 'accent'}, {label: 'application', note: 'graph analytics / compilers'}]}
+  caption="LAGraph only owns the 'how do I compose primitives into an algorithm' layer"
+/>
+
+## Two API levels
+
+| Dimension | Basic (`LAGraph_*`) | Advanced (`LAGr_*`) |
+| --- | --- | --- |
+| Audience | drop-in use | choose algorithm and parameters |
+| Effect on G | in/out, may compute caches | in only, caches must be ready |
+| Example | `LAGraph_TriangleCount` | `LAGr_TriangleCount(method, presort)` |
+
+The Advanced layer exposes strategy via enums (six triangle-counting methods); the Basic layer picks for you.
+
+## Algorithm surface
+
+Traversal (single/multi-source/bidirectional BFS), connectivity (WCC/SCC), shortest paths (Bellman-Ford, delta-stepping, diameter), centrality (betweenness, PageRank, HITS), community (Louvain, CDLP), subgraphs (triangle count, k-truss, k-core, MIS, colouring), flows (max flow, minimum spanning forest), plus regular path queries and CFL reachability in the experimental layer.
+
+## Costs and pitfalls
+
+- **Hard dependency on SuiteSparse:GraphBLAS v9.0.0+.** Some experimental APIs use `GxB_*` extensions and return `GrB_NOT_IMPLEMENTED` on other backends.
+- **The experimental layer must not be benchmarked.** The repository README states this; check whether a quoted number came from stable or experimental code.
+- **The Basic layer mutates your graph.** It may fill in caches; read-only consumers need the Advanced layer.
+- **It is not a compiler.** No parser, no IR, no codegen — "plug it in and compile" is not a thing.
+
+## Read next
+
+- <I18nLink href="/mgraph/compiler/">Sparse linear algebra × compilers</I18nLink>: what these functions map onto in compiler analyses.
+- <I18nLink href="/mgraph/coloring/">Interference graph colouring</I18nLink>: one concrete use inside a pass.
+
+## Run it yourself
+
+```bash
+git clone --depth 1 https://github.com/GraphBLAS/LAGraph
+cd LAGraph && make && make test
+# run a bundled demo (graphs come from Matrix Market files under data/)
+./build/lg_demo 2>/dev/null || ls build | head
+```
+
+Install SuiteSparse:GraphBLAS first; `make` depends on it.

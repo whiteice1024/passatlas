@@ -53,6 +53,7 @@ export const nav = [
   { href: '/passes/', label: { zh: '图鉴', en: 'Passes' } },
   { href: '/mlir/', label: { zh: 'MLIR', en: 'MLIR' } },
   { href: '/iree/', label: { zh: 'IREE', en: 'IREE' } },
+  { href: '/mgraph/', label: { zh: '图算', en: 'Matrix Graph' } },
   { href: '/planning/', label: { zh: '规划', en: 'Planning' } },
   { href: '/ir/', label: { zh: '实验室', en: 'Lab' } },
   { href: '/about/', label: { zh: '关于', en: 'About' } },

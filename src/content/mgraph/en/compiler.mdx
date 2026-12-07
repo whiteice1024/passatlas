@@ -1,0 +1,99 @@
+---
+title: Sparse linear algebra × compilers
+subtitle: Writing analyses as SpGEMM
+summary: Reachability, dataflow and points-to are fixed points over a graph. Sparse linear algebra gives them one uniform spelling — and the boundary of what it actually covers is sharper than it looks.
+status: ready
+order: 4
+cover: covers/mgraph-compiler.svg
+source: experimental/algorithm/LAGraph_CFL_reachability.c
+sources:
+  - label: LAGraph · CFL_reachability implementation (pinned 7543de1)
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/experimental/algorithm/LAGraph_CFL_reachability.c
+  - label: LAGraph · LAGraphX.h (experimental API, RPQ / CFL / coloring)
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/include/LAGraphX.h
+  - label: GraphBLAS Mathematics (semirings and reachability)
+    href: https://web.archive.org/web/2023/https://www.mit.edu/~kepner/GraphBLAS/GraphBLAS-Math-release.pdf
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="Key points" items={['The common shape of an analysis pass is "iterate over a graph to a fixed point", which is exactly what sparse multiply does well.', 'LAGraph ships BFS, CC, SCC, coloring and CFL reachability; dominators and liveness have no dedicated routine and must be assembled from SpGEMM.', 'CFL reachability covers context-free structure; field sensitivity and other refinements still have to be modelled by hand.']} />
+
+## What problem does it solve
+
+Most compiler analyses are the same thing: **start from a set of seeds, propagate facts along edges until nothing changes**. Reachability, liveness, reaching definitions, points-to — instances of one shape.
+
+In matrix form that shape is the fixed point of `v ← Aᵀ ⊗ v`. The question becomes: **is there a sparse multiply kernel a compiler can just call**.
+
+## Which analyses actually map
+
+| Analysis | Model | LAGraph routine | Maturity |
+| --- | --- | --- | --- |
+| CFG / call-graph reachability | boolean adjacency | `LAGr_BreadthFirstSearch` | stable |
+| multi-source reachability | multi-seed frontier | `LAGraph_MultiSourceBFS` | experimental |
+| SCC / natural loops | strongly connected components | `LAGraph_scc` | experimental |
+| weak components / clusters | undirected view | `LAGr_ConnectedComponents` | stable |
+| regular paths / type-state | NFA × labelled graph | `LAGraph_RegularPathQuery` | experimental (regular only) |
+| CFL reachability / points-to baseline | labelled graph + CFG | `LAGraph_CFL_reachability` | experimental (baseline) |
+| interference-graph coloring | undirected interference | `LAGraph_coloring_MIS` | experimental |
+| degree ordering (spill) | node degree | `LAGr_SortByDegree` + cached degree | stable |
+| dominators / dominance frontier | boolean closure + set difference | none, build it | — |
+| reaching definitions / liveness | boolean or.and fixed point | none, build it | — |
+
+The pattern is clear: **propagation-shaped analyses have routines; structural ones (dominators, systems of dataflow equations) do not**.
+
+## CFL reachability is the important piece
+
+points-to and alias analysis take the form of context-free language reachability: edges carry labels, and a path matters only if its label string is derivable from a grammar.
+
+`LAGraph_CFL_reachability` is the matrix implementation:
+
+```c
+GrB_Info LAGraph_CFL_reachability(
+    GrB_Matrix *outputs,            // one result matrix per nonterminal
+    const GrB_Matrix *adj_matrices, // one adjacency per terminal
+    int64_t terms_count, int64_t nonterms_count,
+    const LAGraph_rule_WCNF *rules, int64_t rules_count,
+    char *msg);
+```
+
+Inside it is a fixed-point loop: `T[X] ⊕= T[A] · T[B]` with boolean matrix multiply, terminating on nnz changes.
+
+Three limits you must know:
+
+1. **SuiteSparse backend only** (it uses `GxB_eWiseUnion`, `GxB_ANY_PAIR_BOOL`);
+2. it is the **baseline algorithm**, without FastMatrixCFPQ's incremental ΔM or CSR/CSC duplication, so it is slow on large graphs;
+3. the grammar must be **WCNF** (`X→ε`, `X→t`, `X→AB` only).
+
+## Two integration shapes
+
+<FlowDiagram
+  nodes={[{label: 'LLVM IR', note: 'CFG / call graph'}, {label: 'graph build', note: 'Matrix Market or in-pass build'}, {label: 'LAGraph', note: 'fixed-point iteration', tone: 'accent'}, {label: 'analysis result', note: 'written back'}]}
+  caption="Offline export for prototyping; in-pass construction for production"
+/>
+
+- **Offline**: export the graph as Matrix Market, run LAGraph tooling, read results back to compare. Good for validating the algorithm.
+- **In-pass**: `GrB_Matrix_build` plus `LAGraph_New` inside the pass, results written straight back. Production-shaped, at the cost of rebuilding the graph every time.
+
+## Costs and pitfalls
+
+- **Graph construction can eat the win.** Building one graph per analysis may cost more than the scalar algorithm; the graph has to be reused across passes to pay off.
+- **Sparse is not automatically fast.** For small, dense CFGs an SpGEMM formulation is a pessimisation; it pays only on large graphs.
+- **Correctness is still yours.** LAGraph gives an algorithmic answer, not a proof about compiler semantics; differential testing against the original implementation is mandatory.
+- **The experimental layer moves.** `LAGraphX.h` interfaces can change; do not put them in a public contract.
+
+## Read next
+
+- <I18nLink href="/mgraph/coloring/">Interference graph colouring</I18nLink>: a complete example of landing this inside a pass.
+- <I18nLink href="/passes/regalloc/">regalloc</I18nLink>: the classic register allocation this feeds into.
+
+## Run it yourself
+
+```bash
+git clone --depth 1 https://github.com/GraphBLAS/LAGraph
+grep -n "CFL_reachability" LAGraph/include/LAGraphX.h   # the interface
+ls LAGraph/experimental/test/test_CFL_reachability.c     # how grammars and labelled graphs are built
+```

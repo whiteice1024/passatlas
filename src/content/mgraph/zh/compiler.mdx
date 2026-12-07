@@ -1,0 +1,99 @@
+---
+title: 稀疏线性代数 × 编译器
+subtitle: 把分析 pass 写成 SpGEMM
+summary: 编译器的可达性、数据流、指向分析本质都是图上的不动点。稀疏线性代数给了一个统一写法，但它能覆盖的和不能覆盖的，边界比想象中清楚。
+status: ready
+order: 4
+cover: covers/mgraph-compiler.svg
+source: experimental/algorithm/LAGraph_CFL_reachability.c
+sources:
+  - label: LAGraph · CFL_reachability 实现（固定 commit 7543de1）
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/experimental/algorithm/LAGraph_CFL_reachability.c
+  - label: LAGraph · LAGraphX.h（实验层接口，含 RPQ/CFL/coloring）
+    href: https://github.com/GraphBLAS/LAGraph/blob/7543de1f310371c540c23ff5da82705aa4e94ea0/include/LAGraphX.h
+  - label: GraphBLAS Mathematics（半环与可达性）
+    href: https://web.archive.org/web/2023/https://www.mit.edu/~kepner/GraphBLAS/GraphBLAS-Math-release.pdf
+updated: 2026-12-07
+---
+
+import I18nLink from '../../../components/I18nLink.astro';
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="要点" items={['分析 pass 的公共形状是「在图上迭代到不动点」，这正是稀疏矩阵乘擅长的事。', 'LAGraph 提供 BFS、CC、SCC、着色、CFL 可达性等现成件；支配树、活跃变量等没有专用件，要自己用 SpGEMM 搭。', 'CFL 可达性只覆盖到「上下文无关」这一层，points-to 的字段敏感等仍要自己建模。']} />
+
+## 它解决什么问题
+
+编译器的很多分析都是同一件事：**从一组种子出发，沿边传播事实，直到不再变化**。可达性、活跃变量、到达定值、指向分析，都是这个形状的不同实例。
+
+而「沿边传播 + 合并」在矩阵语言里就是 `v ← Aᵀ ⊗ v` 的不动点迭代。于是问题变成：**编译器有没有现成的稀疏矩阵乘内核可用**。
+
+## 哪些分析真的能映射
+
+| 分析 | 建模 | LAGraph 现成件 | 成熟度 |
+| --- | --- | --- | --- |
+| CFG / 调用图可达性 | 布尔邻接矩阵 | `LAGr_BreadthFirstSearch` | 稳定 |
+| 多源可达性 | 多源 frontier | `LAGraph_MultiSourceBFS` | 实验 |
+| SCC / 自然循环 | 强连通分量 | `LAGraph_scc` | 实验 |
+| 弱连通 / 函数簇 | 无向化 | `LAGr_ConnectedComponents` | 稳定 |
+| 正则路径 / type-state | NFA × 标号图 | `LAGraph_RegularPathQuery` | 实验（仅正则） |
+| CFL 可达 / points-to 基线 | 标号图 + CFG | `LAGraph_CFL_reachability` | 实验（基线版） |
+| 干扰图着色 | 无向干涉图 | `LAGraph_coloring_MIS` | 实验 |
+| 度排序（spill） | 节点度 | `LAGr_SortByDegree` + 缓存度 | 稳定 |
+| 支配树 / dominance frontier | 布尔闭包 + 集合差 | 无，自建 | — |
+| 到达定值 / 活跃变量 | 布尔 or.and 不动点 | 无，自建 | — |
+
+规律很清楚：**图上「传播类」的分析有现成件，「结构化」的分析（支配关系、数据流方程组）没有**。
+
+## CFL 可达性是关键的那块
+
+points-to / alias 的数学形式是上下文无关语言可达性（CFL-r）：边带标号，路径是否可达取决于标号串能否由文法派生。
+
+LAGraph 实验层的 `LAGraph_CFL_reachability` 正是矩阵化实现：
+
+```c
+GrB_Info LAGraph_CFL_reachability(
+    GrB_Matrix *outputs,            // 每个非终结符一张结果矩阵
+    const GrB_Matrix *adj_matrices, // 每个 terminal 一张邻接矩阵
+    int64_t terms_count, int64_t nonterms_count,
+    const LAGraph_rule_WCNF *rules, int64_t rules_count,
+    char *msg);
+```
+
+内部就是不动点循环：`T[X] ⊕= T[A] · T[B]`，半环用布尔矩阵乘，用 nnz 变化检测终止。
+
+三个必须知道的限制：
+
+1. **只支持 SuiteSparse 后端**（用了 `GxB_eWiseUnion`、`GxB_ANY_PAIR_BOOL`）；
+2. 这是**基线算法**，不含 FastMatrixCFPQ 的增量 ΔM、CSR/CSC 双副本等优化，大图上会慢；
+3. 文法必须是 **WCNF**（只允许 `X→ε`、`X→t`、`X→AB`）。
+
+## 两种集成架构
+
+<FlowDiagram
+  nodes={[{label: 'LLVM IR', note: 'CFG / 调用图'}, {label: 'graph build', note: 'Matrix Market 或在线 build'}, {label: 'LAGraph', note: '不动点迭代', tone: 'accent'}, {label: 'analysis result', note: '写回 pass'}]}
+  caption="离线导出适合原型，pass 内在线构建适合产品化"
+/>
+
+- **离线**：把图导出成 Matrix Market，用 LAGraph 的工具跑，结果再读回来对照。适合验证算法对不对。
+- **在线**：pass 内 `GrB_Matrix_build` + `LAGraph_New`，结果直接写回分析。适合真正上线，代价是每次都要建图。
+
+## 代价与坑
+
+- **建图开销可能吃掉收益。** 一次分析建一张图的成本，可能比原来的标量算法还高；图要在多个 pass 间复用才有意义。
+- **稀疏不等于快。** 稠密的小 CFG 用 SpGEMM 是负优化，只有大图才回本。
+- **正确性要自己兜底。** LAGraph 给的是算法结果，不是「编译器语义正确」的证明；用原实现做差分测试是必须的。
+- **实验层不稳定。** `LAGraphX.h` 的接口可能变，别把它写进对外承诺。
+
+## 往下读
+
+- <I18nLink href="/mgraph/coloring/">干扰图着色</I18nLink>：一个把上面这套真正落到 pass 里的完整例子。
+- <I18nLink href="/passes/regalloc/">regalloc</I18nLink>：站里讲的经典寄存器分配，正好是它的上游。
+
+## 自己跑一遍
+
+```bash
+git clone --depth 1 https://github.com/GraphBLAS/LAGraph
+grep -n "CFL_reachability" LAGraph/include/LAGraphX.h   # 看接口
+ls LAGraph/experimental/test/test_CFL_reachability.c     # 看怎么构造文法与标号图
+```
