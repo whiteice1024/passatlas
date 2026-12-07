@@ -5,11 +5,21 @@ summary: scf keeps "this is a loop" and "this is a branch" as facts in regions i
 status: ready
 order: 6
 cover: covers/mlir-scf.svg
+sources:
+  - label: MLIR · SCF dialect
+    href: https://mlir.llvm.org/docs/Dialects/SCFDialect/
+  - label: llvm-project · SCFOps.td (pinned)
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/Dialect/SCF/IR/SCFOps.td
 source: mlir/lib/Dialect/SCF/IR/SCFOps.cpp
 updated: 2026-12-07
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="Key points" items={['Loops and branches are first-class ops with region bodies; carried values go through <code>iter_args</code>.', '<code>in_parallel</code> in <code>scf.forall</code> is the proof of parallelism; <code>mapping</code> is the only hook to hardware.', '<code>-convert-scf-to-cf</code> is irreversible — every structural pass must run before it.']} />
 
 ## What problem does it solve
 
@@ -69,6 +79,11 @@ The `in_parallel` block may only say how each iteration's result merges back int
 ```
 
 This is the only coupling point between tiling and the GPU: `transform.structured.tile_using_forall` from <I18nLink href="/mlir/linalg/">linalg</I18nLink> produces a `scf.forall` with a mapping, and `-convert-scf-to-openmp` or the GPU conversions turn it into real parallel structure.
+
+<FlowDiagram
+  nodes={[{label: 'for', note: 'iter_args'}, {label: 'forall', note: 'shared_outs + mapping', tone: 'accent'}, {label: 'parallel / gpu', note: 'backend mapping'}, {label: 'cf', note: 'flattened'}]}
+  caption="scf keeps the structure; flattening is the last step and it is irreversible"
+/>
 
 ## Costs and pitfalls
 

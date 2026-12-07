@@ -5,11 +5,21 @@ summary: affine 用仿射表达式描述下标和边界，循环融合、分块�
 status: ready
 order: 5
 cover: covers/mlir-affine.svg
+sources:
+  - label: MLIR · Affine dialect
+    href: https://mlir.llvm.org/docs/Dialects/Affine/
+  - label: llvm-project · AffineOps.td（固定 commit）
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/Dialect/Affine/IR/AffineOps.td
 source: mlir/lib/Dialect/Affine/IR/AffineOps.cpp
 updated: 2026-12-07
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="要点" items={['允许的运算只有常数乘、加、floordiv/ceildiv/mod——收窄是为了可判定。', '依赖分析来自类型而不是猜测，fusion 与 interchange 才有合法性依据。', '<code>-lower-affine</code> 之后信息全丢，仿射域的变换必须在它之前做完。']} />
 
 ## 它解决什么问题
 
@@ -51,6 +61,11 @@ affine.for %i = 0 to %M step 1 {
 - `-affine-scalrep` 把标量替换做得更彻底，因为它知道下标关系。
 
 这些 pass 之所以在 affine 域才成立，是因为依赖信息来自类型，而不是来自猜测。
+
+<FlowDiagram
+  nodes={[{label: 'linalg'}, {label: 'affine.for', note: '带约束的循环', tone: 'accent'}, {label: 'dependence', note: '可判定的合法性'}, {label: 'scf / arith', note: '-lower-affine'}]}
+  caption="affine 只在「下标是仿射函数」时成立；一旦掉出去，就只剩 scf"
+/>
 
 ## 代价与坑
 

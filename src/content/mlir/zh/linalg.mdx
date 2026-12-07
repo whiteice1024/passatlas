@@ -5,11 +5,24 @@ summary: linalg 把「算什么」和「怎么遍历」拆成两块：索引用 
 status: ready
 order: 2
 cover: covers/mlir-linalg.svg
+sources:
+  - label: MLIR · Linalg dialect
+    href: https://mlir.llvm.org/docs/Dialects/Linalg/
+  - label: MLIR · Tiling 接口
+    href: https://mlir.llvm.org/docs/Interfaces/
+  - label: llvm-project · LinalgStructuredOps.td（固定 commit 7a941df）
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/Dialect/Linalg/IR/LinalgStructuredOps.td
 source: mlir/lib/Dialect/Linalg/IR/LinalgOps.cpp
 updated: 2026-12-07
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+import LoweringTabs from '../../../components/LoweringTabs.tsx';
+
+<Takeaways title="要点" items={['<code>indexing_maps</code> 说清每个操作数与哪些循环维有关，<code>iterator_types</code> 说清并行还是归约。', 'tiling 靠映射<strong>算出</strong>子张量形状；fusion 靠 slice 对应关系，不需要跨函数分析。', '<code>outs</code> 是 DPS 的目的地——bufferization 之后它就是那块 buffer。']} />
 
 ## 它解决什么问题
 
@@ -67,6 +80,13 @@ tensor: extract_slice 取块 → 计算 → insert_slice 写回
 %0 = transform.structured.tile_using_forall %matmul
      tile_sizes [64, 64] : (!transform.any_op) -> (!transform.any_op)
 ```
+
+<FlowDiagram
+  nodes={[{label: 'generic', note: '索引映射 + 迭代类型'}, {label: 'tiled', note: 'extract/insert slice'}, {label: 'vectorized', note: 'transfer + contract'}, {label: 'loops', note: 'scf.for'}]}
+  caption="同一个 generic 的四种形态：变换都在 tensor 域完成，最后一步才把结构还回去"
+/>
+
+<LoweringTabs id="linalg" client:visible />
 
 ## 代价与坑
 

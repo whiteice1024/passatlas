@@ -240,6 +240,18 @@ updated: 2026-11-01
   `PassRegistry.def`. It powers the collapsed “full registry” under the map. Do not hand-edit it
   unless the pinned LLVM commit moves; regenerate it from the source file instead.
 
+### 5.3 可复用的页面零件（主题页 / MLIR 页）
+
+这几个组件只靠 props 驱动，改文案不用碰代码：
+
+- `<Takeaways title="要点" items={[...]} />` —— 页首要点框；条目是 HTML，可以写 `<code>`。
+- `<FlowDiagram nodes={[{ label, note?, tone? }]} caption="..." />` —— 一条横向的链或流程；
+  `tone: 'accent'` 标「这一步是关键边界」，`'muted'` 标可选分支。
+- `<LoweringTabs id="linalg" client:visible />` —— 分步 IR 标签页，内容全在
+  `src/data/lowering-steps.ts`，加一步就是往数组里加一项。
+- 资料来源写进 frontmatter 的 `sources:` 数组（`label` + `href`），页尾自动渲染成「参考」；
+  `source:` 仍然保留给固定的 upstream 实现文件。
+
 ### 5.3 Definition of done
 
 - [ ] `npm run build` passes, page appears under `/passes/<id>/` and `/en/passes/<id>/`

@@ -5,11 +5,23 @@ summary: A memref describes a buffer as (base, offset, sizes, strides). subview,
 status: ready
 order: 4
 cover: covers/mlir-memref.svg
+sources:
+  - label: MLIR · MemRef dialect
+    href: https://mlir.llvm.org/docs/Dialects/MemRef/
+  - label: MLIR · Bufferization (alias and equivalence)
+    href: https://mlir.llvm.org/docs/Bufferization/
+  - label: llvm-project · MemRefOps.td (pinned)
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/Dialect/MemRef/IR/MemRefOps.td
 source: mlir/lib/Dialect/MemRef/IR/MemRefOps.cpp
 updated: 2026-12-07
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="Key points" items={['A memref is <code>(base, offset, sizes, strides)</code>; the layout lives in the type.', 'subview / view / reshape never move data — they change those four numbers.', 'Layout decides vectorizability: a non-unit stride means gather or scalars.']} />
 
 ## What problem does it solve
 
@@ -60,6 +72,11 @@ Layout decides whether vectorization is possible: a unit-stride innermost dimens
 Conversely, layout is the only way to change performance without moving data: describe a subview of a big buffer as transposed and the kernel no longer needs an explicit transpose — at the cost of more expensive address arithmetic on every access.
 
 One pass matters for analysis: `-expand-strided-metadata` turns a `subview` into `extract_strided_metadata` plus a set of `arith` operations, so "where does this tile's base actually point" becomes an explicit SSA value. Planners computing addresses and certificates proving offsets both depend on it.
+
+<FlowDiagram
+  nodes={[{label: 'alloc', note: 'buffer + layout'}, {label: 'subview', note: 'offset / strides'}, {label: 'expand-strided-metadata', note: 'explicit metadata'}, {label: 'finalize-memref-to-llvm', note: 'raw pointers + arithmetic'}]}
+  caption="Views never move data — they rewrite (base, offset, sizes, strides)"
+/>
 
 ## Costs and pitfalls
 

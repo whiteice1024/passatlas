@@ -86,6 +86,15 @@ const mlirSchema = z.object({
   source: z.string().optional(),
   /** 封面图，与 pass 页同一版式；由 scripts/gen-covers.mjs 生成 */
   cover: z.string(),
+  /** 这一页的资料来源：官方文档 / 设计文档 / 论文，页尾统一渲染成链接列表 */
+  sources: z
+    .array(
+      z.object({
+        label: z.string(),
+        href: z.string(),
+      }),
+    )
+    .default([]),
   updated: z.coerce.date().optional(),
 });
 

@@ -5,11 +5,22 @@ summary: vector 是值类型：vector<4xf32> 就是一个 SSA 值。内存进出
 status: ready
 order: 7
 cover: covers/mlir-vector.svg
+sources:
+  - label: MLIR · Vector dialect
+    href: https://mlir.llvm.org/docs/Dialects/Vector/
+  - label: llvm-project · VectorOps.td（固定 commit）
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/Dialect/Vector/IR/VectorOps.td
 source: mlir/lib/Dialect/Vector/IR/VectorOps.cpp
 updated: 2026-12-07
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+import LoweringTabs from '../../../components/LoweringTabs.tsx';
+
+<Takeaways title="要点" items={['向量是值；内存只有 <code>transfer_read</code> / <code>transfer_write</code> 两个出入口。', '<code>contract</code> 描述语义而不是指令，降到目标才决定用 FMA 还是 MMA。', '降不下去不会报错，只会多出一堆 <code>vector.insert/extract</code>——性能是这样丢的。']} />
 
 ## 它解决什么问题
 
@@ -63,6 +74,13 @@ vector（2D）
 ```
 
 两个入口对应两种命运：`-convert-vector-to-llvm` 直接生成目标指令；`-convert-vector-to-scf` 把 transfer op 变成显式循环，适合「这个形状硬件吃不下」的情况。降不下去时不是报错，而是悄悄多出一堆 `vector.insert/extract`——性能就是这么丢的。
+
+<FlowDiagram
+  nodes={[{label: 'transfer_read', note: '唯一的内存入口', tone: 'accent'}, {label: 'contract', note: '语义，不是指令'}, {label: 'flatten / 1D', note: '适配寄存器宽度'}, {label: 'llvm', note: 'intrinsic'}]}
+  caption="vector 只有两个内存出入口，计算 op 描述结构"
+/>
+
+<LoweringTabs id="vector" client:visible />
 
 ## 代价与坑
 

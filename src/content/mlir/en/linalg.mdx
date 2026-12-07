@@ -5,11 +5,24 @@ summary: linalg separates what to compute from how to walk it — indexing maps 
 status: ready
 order: 2
 cover: covers/mlir-linalg.svg
+sources:
+  - label: MLIR · Linalg dialect
+    href: https://mlir.llvm.org/docs/Dialects/Linalg/
+  - label: MLIR · Tiling interface
+    href: https://mlir.llvm.org/docs/Interfaces/
+  - label: llvm-project · LinalgStructuredOps.td (pinned 7a941df)
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/Dialect/Linalg/IR/LinalgStructuredOps.td
 source: mlir/lib/Dialect/Linalg/IR/LinalgOps.cpp
 updated: 2026-12-07
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+import LoweringTabs from '../../../components/LoweringTabs.tsx';
+
+<Takeaways title="Key points" items={['<code>indexing_maps</code> says which loop dims an operand touches; <code>iterator_types</code> says parallel or reduction.', 'Tiling <strong>computes</strong> sub-tensor shapes from the maps; fusion compares slice correspondence, with no cross-function analysis.', '<code>outs</code> is the DPS destination — after bufferization it is that very buffer.']} />
 
 ## What problem does it solve
 
@@ -67,6 +80,13 @@ Both are driven by `TilingInterface` plus transform ops today:
 %0 = transform.structured.tile_using_forall %matmul
      tile_sizes [64, 64] : (!transform.any_op) -> (!transform.any_op)
 ```
+
+<FlowDiagram
+  nodes={[{label: 'generic', note: 'maps + iterator types'}, {label: 'tiled', note: 'extract/insert slice'}, {label: 'vectorized', note: 'transfer + contract'}, {label: 'loops', note: 'scf.for'}]}
+  caption="One generic, four shapes: every transform happens on tensors; only the last one hands the structure back"
+/>
+
+<LoweringTabs id="linalg" client:visible />
 
 ## Costs and pitfalls
 

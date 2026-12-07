@@ -5,10 +5,19 @@ summary: "MLIR puts several abstraction levels on one infrastructure: linalg des
 status: ready
 order: 1
 cover: covers/mlir-overview.svg
+sources:
+  - label: MLIR documentation
+    href: https://mlir.llvm.org/docs/
+  - label: MLIR · LLVM dialect
+    href: https://mlir.llvm.org/docs/Dialects/LLVM/
 updated: 2026-12-04
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+
+<Takeaways title="Key points" items={['MLIR does not dictate which level optimises what; it dictates how each level is described and lowered.', 'A dialect is ops + types + attributes + interfaces; generic passes depend on interfaces, not concrete ops.', 'The cost is comprehension: the more levels, the harder it is to pin a bug to one of them.']} />
 
 ## What problem does it solve
 

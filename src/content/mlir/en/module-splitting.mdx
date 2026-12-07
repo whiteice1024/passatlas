@@ -5,10 +5,21 @@ summary: Most of a large model’s size is constant weights. Move the constant g
 status: ready
 order: 8
 cover: covers/mlir-module-splitting.svg
+sources:
+  - label: qualcomm/hexagon-mlir (--lower-constants-separately)
+    href: https://github.com/qualcomm/hexagon-mlir
+  - label: MLIR · Bytecode format (resource section)
+    href: https://mlir.llvm.org/docs/BytecodeFormat/
+  - label: llvm-project · BuiltinAttributes.td (DenseResourceElementsAttr)
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/IR/BuiltinAttributes.td
 updated: 2026-12-04
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+
+<Takeaways title="Key points" items={['A large model is mostly constant weights; keeping them in the code module makes all three bills unpayable.', 'Split into constants-only modules: the main module keeps <code>extern</code>, constants compile and load separately.', 'Constant modules must disable optimisation, or O2 deletes pure constant globals as dead code.']} />
 
 ## What problem does it solve
 

@@ -1,0 +1,124 @@
+---
+export interface FlowNode {
+  label: string;
+  note?: string;
+  /** accent 用来标「这一步是关键边界」，muted 表示可选分支 */
+  tone?: 'plain' | 'accent' | 'muted';
+}
+
+interface Props {
+  nodes: FlowNode[];
+  caption?: string;
+}
+
+const { nodes, caption } = Astro.props;
+---
+
+<figure class="flow">
+  <ol class="flow__row">
+    {
+      nodes.map((node, index) => (
+        <li class={`flow__item flow__item--${node.tone ?? 'plain'}`}>
+          <span class="flow__box">
+            <span class="flow__label">{node.label}</span>
+            {node.note ? <span class="flow__note">{node.note}</span> : null}
+          </span>
+          {index < nodes.length - 1 ? (
+            <span class="flow__arrow" aria-hidden="true">
+              →
+            </span>
+          ) : null}
+        </li>
+      ))
+    }
+  </ol>
+  {caption ? <figcaption>{caption}</figcaption> : null}
+</figure>
+
+<style>
+  .flow {
+    margin: 0 0 30px;
+  }
+
+  .flow__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 0;
+    margin: 0;
+    padding: 18px 20px;
+    list-style: none;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .flow__item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .flow__box {
+    display: grid;
+    gap: 3px;
+    padding: 10px 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--surface-soft);
+  }
+
+  .flow__label {
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    color: var(--ink);
+  }
+
+  .flow__note {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+
+  .flow__arrow {
+    margin: 0 6px;
+    font-size: 16px;
+    color: var(--line-strong);
+  }
+
+  .flow__item--accent .flow__box {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  }
+
+  .flow__item--accent .flow__label {
+    color: var(--accent-strong);
+  }
+
+  .flow__item--muted .flow__box {
+    border-style: dashed;
+    background: transparent;
+  }
+
+  .flow__item--muted .flow__label {
+    color: var(--muted);
+  }
+
+  figcaption {
+    margin-top: 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+    color: var(--faint);
+  }
+
+  @media (max-width: 640px) {
+    .flow__item {
+      width: 100%;
+    }
+
+    .flow__arrow {
+      transform: rotate(90deg);
+    }
+  }
+</style>

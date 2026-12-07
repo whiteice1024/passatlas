@@ -5,11 +5,21 @@ summary: scf 用 region 保留「这是个循环」「这是个分支」的事�
 status: ready
 order: 6
 cover: covers/mlir-scf.svg
+sources:
+  - label: MLIR · SCF dialect
+    href: https://mlir.llvm.org/docs/Dialects/SCFDialect/
+  - label: llvm-project · SCFOps.td（固定 commit）
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/Dialect/SCF/IR/SCFOps.td
 source: mlir/lib/Dialect/SCF/IR/SCFOps.cpp
 updated: 2026-12-07
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="要点" items={['循环和分支是一等 op，body 是 region；循环携带值走 <code>iter_args</code>。', '<code>scf.forall</code> 的 <code>in_parallel</code> 是并行性的证明，<code>mapping</code> 是接硬件的唯一钩子。', '<code>-convert-scf-to-cf</code> 不可逆，需要结构的 pass 都要排在它前面。']} />
 
 ## 它解决什么问题
 
@@ -69,6 +79,11 @@ scf 的选择是：不拍平。循环和分支都是一等 op，body 是 region�
 ```
 
 这是 tiling 与 GPU 之间唯一的耦合点：<I18nLink href="/mlir/linalg/">linalg</I18nLink> 的 `transform.structured.tile_using_forall` 直接产出带 mapping 的 `scf.forall`，`-convert-scf-to-openmp` 或 GPU 的 conversion 再把它变成真正的并行结构。
+
+<FlowDiagram
+  nodes={[{label: 'for', note: 'iter_args'}, {label: 'forall', note: 'shared_outs + mapping', tone: 'accent'}, {label: 'parallel / gpu', note: '后端映射'}, {label: 'cf', note: '拍平'}]}
+  caption="scf 保留结构；拍平是最后一步，而且不可逆"
+/>
 
 ## 代价与坑
 

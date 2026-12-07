@@ -6,10 +6,21 @@ status: ready
 order: 3
 source: mlir/lib/Dialect/Bufferization/Transforms/OneShotAnalysis.cpp
 cover: covers/mlir-bufferize.svg
+sources:
+  - label: MLIR · Bufferization
+    href: https://mlir.llvm.org/docs/Bufferization/
+  - label: MLIR · Ownership-based Buffer Deallocation
+    href: https://mlir.llvm.org/docs/OwnershipBasedBufferDeallocation/
+  - label: llvm-project · OneShotAnalysis.cpp (pinned)
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/lib/Dialect/Bufferization/Transforms/OneShotAnalysis.cpp
 updated: 2026-12-04
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+
+<Takeaways title="Key points" items={['Every tensor result answers: which buffer, and when a copy is unavoidable.', 'In-place depends on writability, conflicts (RaW) and the same-use exemption.', 'One-shot allocates but never deallocates; the deallocation pipeline is mandatory.']} />
 
 ## What problem does it solve
 

@@ -5,10 +5,19 @@ summary: MLIR 把不同抽象层级放进同一套基础设施：linalg 描述�
 status: ready
 order: 1
 cover: covers/mlir-overview.svg
+sources:
+  - label: MLIR 官方文档
+    href: https://mlir.llvm.org/docs/
+  - label: MLIR · LLVM dialect
+    href: https://mlir.llvm.org/docs/Dialects/LLVM/
 updated: 2026-12-04
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+
+<Takeaways title="要点" items={['MLIR 不规定「必须在哪一层优化」，只规定每层怎么描述、怎么降下去。', '一个 dialect = ops + types + attributes + 接口；通用 pass 只依赖接口，不依赖具体 op。', '代价是理解成本：层级越多，同一个问题越难定位到具体哪一层。']} />
 
 ## 它解决什么问题
 

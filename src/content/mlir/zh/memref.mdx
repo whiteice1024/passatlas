@@ -5,11 +5,23 @@ summary: memref 把一个 buffer 描述成 (base, offset, sizes, strides)：subv
 status: ready
 order: 4
 cover: covers/mlir-memref.svg
+sources:
+  - label: MLIR · MemRef dialect
+    href: https://mlir.llvm.org/docs/Dialects/MemRef/
+  - label: MLIR · Bufferization（alias 与 equivalence）
+    href: https://mlir.llvm.org/docs/Bufferization/
+  - label: llvm-project · MemRefOps.td（固定 commit）
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/Dialect/MemRef/IR/MemRefOps.td
 source: mlir/lib/Dialect/MemRef/IR/MemRefOps.cpp
 updated: 2026-12-07
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+
+<Takeaways title="要点" items={['一个 memref = <code>(base, offset, sizes, strides)</code>，布局写在类型里。', 'subview / view / reshape 都不搬数据，只改这四个数。', '布局决定向量化可行性：非 unit stride 只能 gather 或标量。']} />
 
 ## 它解决什么问题
 
@@ -60,6 +72,11 @@ identity layout 时 stride 和 offset 可以省略；一旦不是 identity，就
 反过来，layout 也是「不搬数据却改变性能」的唯一手段：把一个大 buffer 的 subview 描述成 transposed layout，后续的 kernel 就不需要显式转置——但代价是每次访存的地址计算更贵。
 
 分析上有个关键 pass：`-expand-strided-metadata` 把 `subview` 拆成 `extract_strided_metadata` + 一组 `arith` 运算，让「这个 tile 的 base 到底是哪」变成显式的 SSA 值。规划器要算地址、认证器要证明 offset，都靠这一步。
+
+<FlowDiagram
+  nodes={[{label: 'alloc', note: 'buffer + layout'}, {label: 'subview', note: 'offset / strides'}, {label: 'expand-strided-metadata', note: '显式 metadata'}, {label: 'finalize-memref-to-llvm', note: '裸指针 + 算术'}]}
+  caption="视图不搬数据，只改 (base, offset, sizes, strides)"
+/>
 
 ## 代价与坑
 

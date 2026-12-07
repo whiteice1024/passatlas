@@ -1,0 +1,51 @@
+---
+interface Props {
+  /** 标题，如「要点」/「Key points」 */
+  title: string;
+  /** 每条是一句话，允许写行内 code */
+  items: string[];
+}
+
+const { title, items } = Astro.props;
+---
+
+<aside class="takeaways" aria-label={title}>
+  <p class="takeaways__title">{title}</p>
+  <ul class="takeaways__list">
+    {items.map((item) => <li set:html={item} />)}
+  </ul>
+</aside>
+
+<style>
+  .takeaways {
+    margin: 0 0 34px;
+    padding: 18px 22px 16px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--surface-soft);
+  }
+
+  .takeaways__title {
+    margin: 0 0 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--accent-strong);
+  }
+
+  .takeaways__list {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 7px;
+    font-size: 14.5px;
+    line-height: 1.7;
+    color: var(--ink-soft);
+  }
+
+  .takeaways__list :global(code) {
+    font-size: 0.92em;
+  }
+</style>

@@ -5,11 +5,22 @@ summary: vector is a value type — vector<4xf32> is just an SSA value. Memory g
 status: ready
 order: 7
 cover: covers/mlir-vector.svg
+sources:
+  - label: MLIR · Vector dialect
+    href: https://mlir.llvm.org/docs/Dialects/Vector/
+  - label: llvm-project · VectorOps.td (pinned)
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/include/mlir/Dialect/Vector/IR/VectorOps.td
 source: mlir/lib/Dialect/Vector/IR/VectorOps.cpp
 updated: 2026-12-07
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+import LoweringTabs from '../../../components/LoweringTabs.tsx';
+
+<Takeaways title="Key points" items={['Vectors are values; memory has exactly two doors, <code>transfer_read</code> and <code>transfer_write</code>.', '<code>contract</code> describes semantics, not instructions; the target decides FMA or MMA.', 'When lowering fails there is no error, just a pile of <code>vector.insert/extract</code> — that is where performance goes.']} />
 
 ## What problem does it solve
 
@@ -63,6 +74,13 @@ vector (2D)
 ```
 
 Two entry points, two fates: `-convert-vector-to-llvm` emits target instructions directly; `-convert-vector-to-scf` turns transfer ops into explicit loops, which is what you want when the shape does not fit the hardware. When neither works you do not get an error — you get a pile of `vector.insert/extract`, and that is where performance goes.
+
+<FlowDiagram
+  nodes={[{label: 'transfer_read', note: 'the only way in', tone: 'accent'}, {label: 'contract', note: 'semantics, not instructions'}, {label: 'flatten / 1D', note: 'fit the registers'}, {label: 'llvm', note: 'intrinsics'}]}
+  caption="Two memory doors; compute ops describe structure"
+/>
+
+<LoweringTabs id="vector" client:visible />
 
 ## Costs and pitfalls
 

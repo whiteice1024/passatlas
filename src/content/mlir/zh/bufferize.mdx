@@ -6,10 +6,21 @@ status: ready
 order: 3
 source: mlir/lib/Dialect/Bufferization/Transforms/OneShotAnalysis.cpp
 cover: covers/mlir-bufferize.svg
+sources:
+  - label: MLIR · Bufferization
+    href: https://mlir.llvm.org/docs/Bufferization/
+  - label: MLIR · Ownership-based Buffer Deallocation
+    href: https://mlir.llvm.org/docs/OwnershipBasedBufferDeallocation/
+  - label: llvm-project · OneShotAnalysis.cpp（固定 commit）
+    href: https://github.com/llvm/llvm-project/blob/7a941dfb2877a0b8cf30323fefa85ad019e0b0f5/mlir/lib/Dialect/Bufferization/Transforms/OneShotAnalysis.cpp
 updated: 2026-12-04
 ---
 
 import I18nLink from '../../../components/I18nLink.astro';
+
+import Takeaways from '../../../components/Takeaways.astro';
+
+<Takeaways title="要点" items={['每个 tensor 结果都要回答：落在哪块 buffer、什么时候必须复制。', '就地化看三件事：可写性、冲突（RaW）、同 use 豁免。', 'one-shot 只分配不释放，必须接 deallocation pipeline。']} />
 
 ## 它解决什么问题
 
