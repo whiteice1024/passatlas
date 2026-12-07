@@ -134,6 +134,7 @@ const languageLinks = locales.map((value) => ({
 
   .site-head__inner {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 16px;
     min-height: 66px;
@@ -324,6 +325,13 @@ const languageLinks = locales.map((value) => ({
   .lang__check {
     color: var(--accent);
     font-size: 12px;
+  }
+
+  /* 中等宽度放不下整行导航时，先收起 GitHub 药丸（页脚与各页仍有入口） */
+  @media (max-width: 1100px) {
+    .repo {
+      display: none;
+    }
   }
 
   @media (max-width: 760px) {
